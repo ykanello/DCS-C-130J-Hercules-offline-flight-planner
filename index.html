@@ -1,0 +1,148 @@
+<!doctype html><html><head><meta charset="utf-8"><title>C-130J Route Editor</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+body{margin:0;font:14px system-ui;display:flex;height:100vh;background:#1b1f24;color:#e6e6e6}
+#side{width:560px;overflow:auto;padding:12px;box-sizing:border-box}#map{flex:1}
+table{width:100%;border-collapse:collapse}td,th{padding:3px;border-bottom:1px solid #333}th{text-align:left;font-weight:500;color:#9aa}
+input,select,button{background:#2a3037;color:#eee;border:1px solid #444;border-radius:4px;padding:4px}
+td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{background:#2f6fed;border-color:#2f6fed}
+.row-sel{background:#26303c}.small{color:#9aa;font-size:12px}#msg{margin:8px 0;min-height:18px}.warn{color:#f0a030}.ok{color:#5c5}
+#results div{padding:3px 4px;cursor:pointer;border-bottom:1px solid #2f343a}#results div:hover{background:#2a3340}
+</style></head><body>
+<div id="side">
+<h3 style="margin:0 0 6px">C-130J Route Editor</h3>
+<details id="settings" style="margin-bottom:6px"><summary class="small">Settings: DCS paths</summary>
+<div class="small" style="margin-top:4px">DCS install folder (the one that contains <i>Mods\terrains</i>)</div>
+<input id="s_dcs" list="s_dl" placeholder="blank = auto-detect, e.g. D:\DCS World" style="width:100%"><div id="s_dcs_st" class="small"></div>
+<div class="small" style="margin-top:4px">Saved Games folder (contains <i>DCS.C130J\user_data.db</i>)</div>
+<input id="s_sg" list="s_dl" placeholder="blank = auto-detect, e.g. C:\Users\you\Saved Games" style="width:100%"><div id="s_sg_st" class="small"></div>
+<datalist id="s_dl"></datalist>
+<button id="s_apply" class="p">Apply</button> <button id="s_auto">Auto-detect</button></details>
+
+<div style="display:flex;gap:6px;margin-bottom:4px"><button class="p" id="newr">New Route</button><select id="rsel" style="flex:1"></select><button id="delr" title="Delete this route">Delete</button></div><button id="dup">Duplicate selected</button> <span class="small" id="cnt"></span>
+<div class="small" id="info"></div><div id="msg"></div>
+<table id="tbl"><thead><tr><th>#</th><th>Name</th><th>Lat</th><th>Lon</th><th>Alt ft ASL</th><th>kt</th><th></th></tr></thead><tbody></tbody></table>
+<p><button class="p" id="save">Save to DCS</button> <button id="reload">Revert</button> <span class="small" id="dist"></span></p>
+<hr style="border-color:#333"><b>Fuel estimate</b> <span class="small">(rough, adjust to what you see in the sim)</span>
+<table id="fuel" style="margin-top:4px"><tr><td><b>Cargo (lb)</b></td><td><input id="f_cargo" value="0"></td><td>Empty weight (lb)</td><td><input id="f_oew" value="75000"></td></tr>
+<tr><td>Default speed (kt)</td><td><input id="f_tas" value="280"></td><td>Burn (lb/h) at ref weight</td><td><input id="f_burn" value="5200"></td></tr>
+<tr><td>Ref. weight (lb)</td><td><input id="f_ref" value="120000"></td><td>Max takeoff (lb)</td><td><input id="f_mtow" value="164000"></td></tr>
+<tr><td>Taxi + takeoff (lb)</td><td><input id="f_to" value="800"></td><td>Approach + landing (lb)</td><td><input id="f_ldg" value="400"></td></tr>
+<tr><td>Reserve (min)</td><td><input id="f_res" value="45"></td><td>Contingency (%)</td><td><input id="f_con" value="10"></td></tr></table>
+<div id="fres" style="margin:6px 0"></div>
+<hr style="border-color:#333"><b>Add from navaids</b> <select id="mapf"></select>
+<div id="tabs" style="display:flex;gap:4px;flex-wrap:wrap;margin:6px 0"></div><input id="q" placeholder="search name / id (e.g. KHM)" style="width:100%;margin:4px 0"><div id="results" style="max-height:220px;overflow:auto"></div>
+<p class="small">Click the map to add a free waypoint (inserted before the destination). Drag markers to move. Origin/destination (airports) can only have their speed edited here.</p>
+</div><div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+let routes=[],cur=null,wps=[],map,layer,sel=-1;
+const $=id=>document.getElementById(id);
+map=L.map('map').setView([37.3,36.5],8);
+L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:15,attribution:'OpenTopoMap'}).addTo(map);
+layer=L.layerGroup().addTo(map);
+const msg=(t,c='')=>{$('msg').className=c;$('msg').textContent=t};
+async function load(keep){
+  const r=await (await fetch('/api/routes')).json(); routes=r.routes;if(r.error){msg(r.error,'warn')}
+  cur=keep?routes.find(x=>x.name==keep)||null:null; renderList(); if(cur)pick(); else{wps=[];draw();$('info').textContent='';}
+  if(r.dcs_running)msg('DCS is running – close it before saving.','warn');
+}
+function renderList(){$('cnt').textContent=routes.length+' saved';
+  $('rsel').innerHTML='<option value="">Load existing…</option>'+routes.map(r=>`<option value="${r.name}" ${cur&&r.name==cur.name?'selected':''}>${r.name}  (${r.origin} to ${r.dest}, ${r.wps.length} pts)</option>`).join('');}
+$('rsel').onchange=()=>{const r=routes.find(x=>x.name==$('rsel').value);if(r){cur=r;pick()}};
+$('delr').onclick=async()=>{if(!cur)return;const n=cur.name;if(!confirm('Delete route '+n+' from DCS? (a backup is made first)'))return;
+  const j=await (await fetch('/api/delete',{method:'POST',body:JSON.stringify({name:n})})).json();
+  if(j.ok){cur=null;msg('Deleted '+n+'. Backup: '+j.backup,'ok');load()}else msg(j.error,'warn')};
+$('newr').onclick=async()=>{const tpl=cur||routes[0];if(!tpl)return msg('No saved route to take the airports from.','warn');const nn=prompt('Name for the new route (letters/digits, max 10):');if(!nn)return;
+  const j=await (await fetch('/api/copy',{method:'POST',body:JSON.stringify({name:tpl.name,newname:nn,clear:true})})).json();
+  if(j.ok){msg('New route created with the same airports as the selected one. Add waypoints, then Save. Backup: '+j.backup,'ok');load(nn.replace(/[^A-Za-z0-9_-]/g,'').slice(0,10))}else msg(j.error,'warn')};
+$('dup').onclick=async()=>{if(!cur)return;const nn=prompt('Name for the new route (letters/digits, max 10):',cur.name.slice(0,8)+'2');if(!nn)return;
+  const j=await (await fetch('/api/copy',{method:'POST',body:JSON.stringify({name:cur.name,newname:nn})})).json();
+  if(j.ok){msg('Created. Backup: '+j.backup,'ok');load(nn.replace(/[^A-Za-z0-9_-]/g,'').slice(0,10))}else msg(j.error,'warn')};
+function pick(){if(cur.map){if(curMap!=cur.map)selectMap(cur.map);msg('')}
+  else{msg('Map for '+cur.origin+' → '+cur.dest+' not found. It is not installed, or its airports are not in any installed map.','warn');selectMap('')}
+  wps=JSON.parse(JSON.stringify(cur.wps));
+  $('info').textContent=`${cur.origin} → ${cur.dest}   rwy ${cur.rwy_dep}/${cur.rwy_arr}`;draw();map.fitBounds(wps.map(w=>[w.lat,w.lon]),{padding:[40,40]})}
+$('reload').onclick=()=>{if(cur){pick();msg('')}};
+function nm(a,b){const R=3440.065,t=x=>x*Math.PI/180,dl=t(b.lat-a.lat),dn=t(b.lon-a.lon);
+  const h=Math.sin(dl/2)**2+Math.cos(t(a.lat))*Math.cos(t(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function draw(){
+  const tb=document.querySelector('#tbl tbody');tb.innerHTML='';layer.clearLayers();let d=0;
+  wps.forEach((w,i)=>{
+    const ap=w.type!=0;if(i)d+=nm(wps[i-1],w);
+    const tr=document.createElement('tr');if(i==sel)tr.className='row-sel';
+    tr.innerHTML=`<td>${i+1}</td><td><input value="${w.name}" ${ap?'disabled':''} data-k="name" maxlength="6"></td>
+    <td><input value="${w.lat.toFixed(5)}" ${ap?'disabled':''} data-k="lat"></td><td><input value="${w.lon.toFixed(5)}" ${ap?'disabled':''} data-k="lon"></td>
+    <td><input value="${ap?'':w.alt}" ${ap?'disabled':''} data-k="alt"></td><td><input value="${w.spd>0?w.spd:''}" placeholder="auto" data-k="spd"></td>
+    <td>${ap?'':'<button data-a="up">↑</button><button data-a="dn">↓</button><button data-a="rm">✕</button>'}</td>`;
+    tr.querySelectorAll('input').forEach(inp=>inp.onchange=()=>{const k=inp.dataset.k;w[k]=k=='name'?inp.value.toUpperCase():(k=='spd'&&inp.value.trim()===''?-999:parseFloat(inp.value));draw()});
+    tr.querySelectorAll('button').forEach(b=>b.onclick=()=>{const a=b.dataset.a;
+      if(a=='rm')wps.splice(i,1);else{const j=a=='up'?i-1:i+1;if(wps[j]&&wps[j].type==0)[wps[i],wps[j]]=[wps[j],wps[i]]}draw()});
+    tr.onclick=e=>{if(e.target.tagName!='INPUT'&&e.target.tagName!='BUTTON'){sel=i;map.panTo([w.lat,w.lon]);draw()}};
+    tb.appendChild(tr);
+    const m=L.marker([w.lat,w.lon],{draggable:!ap,title:w.name}).addTo(layer).bindTooltip(`${i+1} ${w.name}`,{permanent:true,direction:'right'});
+    m.on('dragend',e=>{const p=e.target.getLatLng();w.lat=p.lat;w.lon=p.lng;draw()});
+  });
+  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);
+}
+function addWp(name,lat,lon){const n=wps.length-1,prev=wps[n-1]||wps[0];
+  wps.splice(n,0,{name:(name||'WPT'+n).slice(0,6).toUpperCase(),type:0,lat,lon,alt:prev.type==0?prev.alt:5000,spd:prev.spd||265});draw()}
+map.on('click',e=>addWp('',e.latlng.lat,e.latlng.lng));
+
+function fuel(d){const g=id=>parseFloat($(id).value)||0;
+  ['f_cargo','f_oew','f_tas','f_burn','f_ref','f_mtow','f_to','f_ldg','f_res','f_con'].forEach(id=>localStorage['fe_'+id]=$(id).value);
+  if(!d||wps.length<2){$('fres').innerHTML='<span class="small">Load a route to see the estimate.</span>';return}
+  // legs: speed = average of the two end waypoints' set speeds; default speed where neither is set
+  const legs=wps.slice(1).map((b,i)=>{const a=wps[i],s=[a.spd,b.spd].filter(x=>x>0);
+    return {from:a.name,to:b.name,nm:nm(a,b),kt:s.length?s.reduce((p,q)=>p+q)/s.length:(g('f_tas')||1),auto:!s.length}});
+  const hrs=legs.reduce((t,l)=>t+l.nm/l.kt,0),zfw=g('f_oew')+g('f_cargo'),rate=w=>g('f_burn')*w/(g('f_ref')||1);
+  const fly=tow=>{let w=tow,trip=0;legs.forEach(l=>{l.min=l.nm/l.kt*60;l.lb=rate(w)*l.nm/l.kt;w-=l.lb;trip+=l.lb});return {trip,ldg:w}};
+  let need=5000,trip=0,con=0,res=0;
+  for(let i=0;i<30;i++){const tow=zfw+need-g('f_to');            // weight at brake release
+    const f=fly(tow);trip=f.trip;con=trip*g('f_con')/100;res=g('f_res')/60*rate(f.ldg);
+    const n=g('f_to')+trip+con+g('f_ldg')+res;if(Math.abs(n-need)<1){need=n;break}need=n}
+  const tow=zfw+need-g('f_to'),r=x=>Math.round(x/10)*10,over=tow>g('f_mtow');
+  $('fres').innerHTML=`Distance <b>${d.toFixed(0)} nm</b> · time <b>${Math.floor(hrs)}h ${Math.round(hrs%1*60)}m</b> · avg burn <b>${Math.round(trip/hrs||0).toLocaleString()} lb/h</b><br>
+  Trip ${r(trip).toLocaleString()} lb + contingency ${r(con).toLocaleString()} + taxi/takeoff ${g('f_to')} + landing ${g('f_ldg')} + reserve ${r(res).toLocaleString()}<br>
+  <span style="font-size:16px">Fuel to load: <b>${r(need).toLocaleString()} lb</b> (${r(need*0.4536).toLocaleString()} kg)</span><br>
+  Cargo ${g('f_cargo').toLocaleString()} lb (${Math.round(g('f_cargo')*0.4536).toLocaleString()} kg) · takeoff weight <b>${r(tow).toLocaleString()} lb</b>
+  ${over?'<br><span class="warn">Over max takeoff weight by '+r(tow-g('f_mtow')).toLocaleString()+' lb: reduce cargo or fuel.</span>':''}
+  <details style="margin-top:4px"><summary class="small">Leg breakdown</summary><table class="small">${legs.map(l=>`<tr><td>${l.from} → ${l.to}</td><td>${l.nm.toFixed(1)} nm</td><td>${Math.round(l.kt)} kt${l.auto?' (default)':''}</td><td>${l.min.toFixed(1)} min</td><td>${r(l.lb).toLocaleString()} lb</td></tr>`).join('')}</table></details>`}
+document.querySelectorAll('#fuel input').forEach(i=>{if(localStorage['fe_'+i.id])i.value=localStorage['fe_'+i.id];i.oninput=()=>draw()});
+let NAV=[];let curMap='';
+async function loadMaps(){const r=await (await fetch('/api/maps')).json();
+  if(!r.maps.length){msg('No DCS maps found. Check the DCS folder in Settings.','warn');$('mapf').innerHTML='<option value="">No maps</option>';return}
+  $('mapf').innerHTML='<option value="">Select map…</option>'+r.maps.map(m=>`<option>${m}</option>`).join('')}
+async function selectMap(m){curMap=m;$('mapf').value=m;NAV=[];search();if(!m)return;
+  $('results').innerHTML='<div class="small">Scanning '+m+'…</div>';
+  const d=await (await fetch('/api/navaids?map='+encodeURIComponent(m))).json();
+  if(d.error){msg(d.error,'warn');return}
+  NAV=[...d.airports,...d.navaids];search()}
+const TABS=['Airports','ILS','NDB','VOR/TACAN','Other'];let tab='Airports';
+function cat(n){const t=n.type;if(t=='AIRPORT')return'Airports';if(t.includes('LOCALIZER'))return'ILS';if(t.includes('HOMER'))return'NDB';
+  if(t.includes('VOR')||t.includes('TACAN')||t=='DME')return'VOR/TACAN';return'Other'}
+function search(){const q=$('q').value.toLowerCase();
+  const cnt={};NAV.forEach(n=>cnt[cat(n)]=(cnt[cat(n)]||0)+1);
+  $('tabs').innerHTML=TABS.map(t=>`<button data-t="${t}" class="${t==tab?'p':''}">${t} <span class="small">${cnt[t]||0}</span></button>`).join('');
+  $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;search()});
+  if(!NAV.length){$('results').innerHTML='<div class="small">Select a map to list its airports and navaids.</div>';return}
+  const f=NAV.filter(n=>cat(n)==tab&&(!q||(n.name+' '+n.id+' '+n.type).toLowerCase().includes(q))).slice(0,150);
+  $('results').innerHTML=f.map(n=>`<div data-i="${NAV.indexOf(n)}">${n.name} <b>${n.id}</b> <span class="small">${n.type=='AIRPORT'?'':n.type}${n.freq?' '+n.freq:''}</span></div>`).join('')||'<div class="small">No match.</div>';
+  $('results').querySelectorAll('div[data-i]').forEach(d=>d.onclick=()=>{const n=NAV[d.dataset.i];addWp((n.id||n.name).replace(/\s/g,''),n.lat,n.lon);map.panTo([n.lat,n.lon])})}
+$('q').oninput=search;$('mapf').onchange=()=>selectMap($('mapf').value);
+async function loadSettings(){const s=await (await fetch('/api/config')).json();showSettings(s);return s}
+function showSettings(s){$('s_dcs').value=s.dcs_root||'';$('s_sg').value=s.saved_games||'';
+  $('s_dcs_st').innerHTML=(s.dcs_error?'<span class="warn">'+s.dcs_error+'</span> ':'')+(s.dcs_ok?`<span class="ok">Using ${s.terrains} (${s.maps} maps)</span>`:'<span class="warn">No DCS install found: enter its folder.</span>');
+  $('s_sg_st').innerHTML=(s.saved_error?'<span class="warn">'+s.saved_error+'</span> ':'')+(s.db_ok?`<span class="ok">Using ${s.db}</span>`:'<span class="warn">No user_data.db found: enter your Saved Games folder.</span>');
+  $('s_dl').innerHTML=[...s.dcs_candidates,...s.saved_candidates].map(c=>`<option value="${c}">`).join('');
+  if(!s.dcs_ok||!s.db_ok)$('settings').open=true}
+$('s_apply').onclick=async()=>{const r=await fetch('/api/config',{method:'POST',body:JSON.stringify({dcs_root:$('s_dcs').value,saved_games:$('s_sg').value})});
+  const s=await r.json();showSettings(s);if(s.dcs_ok||s.db_ok){await loadMaps();cur=null;curMap='';NAV=[];search();await load();msg('Settings applied.','ok')}};
+$('s_auto').onclick=()=>{$('s_dcs').value='';$('s_sg').value='';$('s_apply').click()};
+loadSettings().then(s=>{if(s.dcs_ok)loadMaps();if(s.db_ok)load()});
+$('save').onclick=async()=>{
+  if(!cur)return msg('Load a route or create a new one first.','warn');
+  if(wps.some(w=>[w.lat,w.lon,w.alt,w.spd].some(isNaN))) return msg('Fix invalid numbers first.','warn');
+  const r=await fetch('/api/save',{method:'POST',body:JSON.stringify({name:cur.name,wps})});const j=await r.json();
+  if(j.ok){msg('Saved. Backup: '+j.backup,'ok');load(cur.name)}else msg(j.error,'warn')};
+</script></body></html>
