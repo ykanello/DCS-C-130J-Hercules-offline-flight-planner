@@ -86,4 +86,4 @@ Other fields (runway, SID/STAR, transition data) are preserved untouched. This f
 
 ## License
 
-Add a license of your choice (for example MIT) before publishing.
+MIT, see [LICENSE](LICENSE).
