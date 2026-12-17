@@ -6,6 +6,7 @@ No third-party packages are needed. DCS paths are auto-detected and can be chang
 on the page (Settings) or in config.json next to this file.
 """
 import sqlite3, re, json, os, shutil, subprocess, time, webbrowser, glob, math
+import urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -160,6 +161,37 @@ def detect_map(wps):
     return best[1] if best else None
 
 
+
+# ===================== terrain elevation (online, OpenTopoData) =====================
+_elev = {}          # (lat,lon rounded) -> metres
+_last_call = [0.0]
+
+
+def _fetch(dataset, pts):
+    url = 'https://api.opentopodata.org/v1/%s?locations=%s' % (dataset, '|'.join('%.5f,%.5f' % p for p in pts))
+    wait = 1.1 - (time.time() - _last_call[0])      # the free service allows 1 request per second
+    if wait > 0: time.sleep(wait)
+    _last_call[0] = time.time()
+    req = urllib.request.Request(url, headers={'User-Agent': 'dcs-c130j-route-editor'})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        res = json.load(r)['results']
+    return [x['elevation'] for x in res]
+
+
+def elevations(points):
+    """Ground elevation in metres for [(lat, lon), ...]. SRTM 30 m, ASTER 30 m where SRTM has no data."""
+    keys = [(round(a, 4), round(b, 4)) for a, b in points]
+    need = [k for k in dict.fromkeys(keys) if k not in _elev]
+    for i in range(0, len(need), 100):
+        chunk = need[i:i + 100]
+        vals = _fetch('srtm30m', chunk)
+        miss = [j for j, v in enumerate(vals) if v is None]
+        if miss:
+            for j, v in zip(miss, _fetch('aster30m', [chunk[j] for j in miss])): vals[j] = v
+        for k, v in zip(chunk, vals): _elev[k] = v
+    return [_elev[k] for k in keys]
+
+
 def dcs_running():
     try: return b'DCS.exe' in subprocess.run(['tasklist'], capture_output=True).stdout
     except Exception: return False
@@ -204,6 +236,10 @@ class H(BaseHTTPRequestHandler):
                 CFG.update(dcs_root=st['dcs_root'], saved_games=st['saved_games'])
                 json.dump(dict(dcs_root=st['dcs_root'], saved_games=st['saved_games']), open(CFG_FILE, 'w', encoding='utf-8'), indent=1)
             return self._j(st)
+        if self.path == '/api/elevation':
+            pts = [(float(p[0]), float(p[1])) for p in d.get('points', [])][:2000]
+            try: return self._j(dict(elev=elevations(pts)))
+            except Exception as e: return self._j(dict(error='Elevation service unavailable: %s' % e), 502)
         if not DB: return self._j(dict(error='No user_data.db found.'), 400)
         if dcs_running(): return self._j(dict(error='DCS is running. Close it first.'), 409)
         bk = DB + '.bak-' + time.strftime('%Y%m%d-%H%M%S'); shutil.copy2(DB, bk)

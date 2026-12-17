@@ -13,6 +13,7 @@ A small local web tool to plan and edit the saved routes of the **DCS C-130J Her
 - Edit waypoints: name, latitude/longitude, altitude (ft ASL) and speed (kt). Drag markers on the map, click the map to add a waypoint, reorder or remove waypoints.
 - Scans your installed DCS maps and lists their **airports, ILS, NDB, VOR/TACAN** and other navaids in tabs. Picking a saved route selects its map automatically; if that map is not installed you get a message.
 - **Fuel estimate** with cargo weight, per-leg speeds, contingency and reserve, and a warning if you go over max takeoff weight.
+- **Terrain and safe altitude** (night / IMC planning): samples the ground along every leg and in a corridor either side, then shows the highest ground, the safe altitude and a terrain profile. Legs turn green or red on the map depending on whether your planned altitude is safe.
 - Automatic, timestamped backup of the database before every change.
 
 ## Requirements
@@ -57,6 +58,12 @@ If auto-detect fails, or you have several installs, open **Settings: DCS paths**
 ## Fuel estimate: what it is
 
 A rough planning aid, not simulator data. Burn rate scales with aircraft weight (default 5,200 lb/h at 120,000 lb) and is integrated leg by leg, because each leg can have its own speed (the average of its two waypoints' speeds, or the default speed where none is set). The fuel you load adds to the weight, so the result is solved iteratively. Reserve is flown at landing weight. Empty weight (75,000 lb), reference weight and max takeoff weight (164,000 lb) are editable estimates. Climb, descent and wind are ignored. Calibrate the burn rate with what you see in the sim.
+
+## Terrain and safe altitude: what it is
+
+Press **Check terrain**. For each leg the tool takes a point every 2 nm (wider spacing on very long routes) along the track and at ±corridor nm either side (default 5 nm), asks the free [OpenTopoData](https://www.opentopodata.org/) service for the real-world ground height (SRTM 30 m, ASTER 30 m where SRTM has no data), and takes the highest value. Safe altitude = that height + clearance (default 1,000 ft, 2,000 ft where the ground is above 5,000 ft), rounded up to 100 ft. **Raise to safe altitude** lifts editable waypoints that are lower than needed (it never lowers anything); then review and Save.
+
+Limits: it needs an internet connection (route coordinates are sent to opentopodata.org, nothing else); the data is real-world, and the DCS terrain can differ by tens of metres, so keep a margin; it ignores obstacles and the turns between waypoints; waypoints that are procedure fixes (names starting with `*`) cannot be edited, so their legs show "no alt". It is a planning aid, not a navigation instrument.
 
 ## Safety
 

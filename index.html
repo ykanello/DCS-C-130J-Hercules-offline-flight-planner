@@ -30,6 +30,13 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 <tr><td>Taxi + takeoff (lb)</td><td><input id="f_to" value="800"></td><td>Approach + landing (lb)</td><td><input id="f_ldg" value="400"></td></tr>
 <tr><td>Reserve (min)</td><td><input id="f_res" value="45"></td><td>Contingency (%)</td><td><input id="f_con" value="10"></td></tr></table>
 <div id="fres" style="margin:6px 0"></div>
+<hr style="border-color:#333"><b>Terrain and safe altitude</b> <span class="small">(online SRTM data, an estimate)</span>
+<table style="margin-top:4px"><tr><td>Corridor ± (nm)</td><td><input id="t_w" value="5"></td><td>Clearance (ft)</td><td><input id="t_c1" value="1000"></td></tr>
+<tr><td></td><td></td><td>Mountains &gt;5000 ft (ft)</td><td><input id="t_c2" value="2000"></td></tr></table>
+<p style="margin:6px 0"><button id="t_go" class="p">Check terrain</button> <button id="t_fix">Raise to safe altitude</button> <span id="t_st" class="small"></span></p>
+<canvas id="t_cv" width="520" height="150" style="width:100%;background:#14181d;border:1px solid #333"></canvas>
+<div id="t_res" style="margin:4px 0"></div>
+
 <hr style="border-color:#333"><b>Add from navaids</b> <select id="mapf"></select>
 <div id="tabs" style="display:flex;gap:4px;flex-wrap:wrap;margin:6px 0"></div><input id="q" placeholder="search name / id (e.g. KHM)" style="width:100%;margin:4px 0"><div id="results" style="max-height:220px;overflow:auto"></div>
 <p class="small">Click the map to add a free waypoint (inserted before the destination). Drag markers to move. Origin/destination (airports) can only have their speed edited here.</p>
@@ -83,7 +90,7 @@ function draw(){
     const m=L.marker([w.lat,w.lon],{draggable:!ap,title:w.name}).addTo(layer).bindTooltip(`${i+1} ${w.name}`,{permanent:true,direction:'right'});
     m.on('dragend',e=>{const p=e.target.getLatLng();w.lat=p.lat;w.lon=p.lng;draw()});
   });
-  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);
+  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);terrainView();
 }
 function addWp(name,lat,lon){const n=wps.length-1,prev=wps[n-1]||wps[0];
   wps.splice(n,0,{name:(name||'WPT'+n).slice(0,6).toUpperCase(),type:0,lat,lon,alt:prev.type==0?prev.alt:5000,spd:prev.spd||265});draw()}
@@ -109,6 +116,68 @@ function fuel(d){const g=id=>parseFloat($(id).value)||0;
   ${over?'<br><span class="warn">Over max takeoff weight by '+r(tow-g('f_mtow')).toLocaleString()+' lb: reduce cargo or fuel.</span>':''}
   <details style="margin-top:4px"><summary class="small">Leg breakdown</summary><table class="small">${legs.map(l=>`<tr><td>${l.from} → ${l.to}</td><td>${l.nm.toFixed(1)} nm</td><td>${Math.round(l.kt)} kt${l.auto?' (default)':''}</td><td>${l.min.toFixed(1)} min</td><td>${r(l.lb).toLocaleString()} lb</td></tr>`).join('')}</table></details>`}
 document.querySelectorAll('#fuel input').forEach(i=>{if(localStorage['fe_'+i.id])i.value=localStorage['fe_'+i.id];i.oninput=()=>draw()});
+/* ---------- terrain / safe altitude ---------- */
+let T=null;const FT=3.28084;
+const tg=id=>parseFloat($(id).value)||0;
+function tkey(){return wps.map(w=>w.lat.toFixed(4)+','+w.lon.toFixed(4)).join(';')+'|'+$('t_w').value}
+function brg(a,b){const t=x=>x*Math.PI/180,dl=t(b.lon-a.lon);
+  return Math.atan2(Math.sin(dl)*Math.cos(t(b.lat)),Math.cos(t(a.lat))*Math.sin(t(b.lat))-Math.sin(t(a.lat))*Math.cos(t(b.lat))*Math.cos(dl))}
+function off(p,br,d){return {lat:p.lat+d*Math.cos(br)/60,lon:p.lon+d*Math.sin(br)/(60*Math.cos(p.lat*Math.PI/180))}}
+function reqAlt(h){const c=h>5000?tg('t_c2'):tg('t_c1');return Math.ceil((h+c)/100)*100}
+function legAlt(i){const a=wps[i-1],b=wps[i],v=[a,b].filter(w=>w.type==0&&w.alt>0).map(w=>w.alt);return v.length?Math.min(...v):null}
+
+$('t_go').onclick=async()=>{
+  if(wps.length<2)return;const W=tg('t_w'),total=wps.slice(1).reduce((s,b,i)=>s+nm(wps[i],b),0);
+  const sp=Math.max(2,total*(W>0?3:1)/1800);const legs=[],pts=[];let d0=0;
+  for(let i=1;i<wps.length;i++){const a=wps[i-1],b=wps[i],L=nm(a,b),n=Math.max(1,Math.ceil(L/sp)),br=brg(a,b),leg={i,d0,L,s:[]};
+    for(let k=0;k<=n;k++){const f=k/n,p={lat:a.lat+(b.lat-a.lat)*f,lon:a.lon+(b.lon-a.lon)*f};
+      leg.s.push({d:d0+L*f,lat:p.lat,lon:p.lon,at:pts.length});pts.push(p);
+      if(W>0){pts.push(off(p,br-Math.PI/2,W));pts.push(off(p,br+Math.PI/2,W))}}
+    legs.push(leg);d0+=L}
+  $('t_st').className='small';$('t_st').textContent=`Fetching ${pts.length} terrain points (about ${Math.ceil(pts.length/100*1.2)} s)…`;
+  let r;try{r=await (await fetch('/api/elevation',{method:'POST',body:JSON.stringify({points:pts.map(p=>[p.lat,p.lon])})})).json()}
+  catch(e){r={error:String(e)}}
+  if(r.error){$('t_st').className='warn';$('t_st').textContent=r.error;return}
+  legs.forEach(l=>l.s.forEach(s=>{const e=[r.elev[s.at]];if(W>0)e.push(r.elev[s.at+1],r.elev[s.at+2]);
+    s.g=(r.elev[s.at]||0)*FT;s.h=Math.max(...e.map(x=>x||0))*FT;
+    const j=e.indexOf(Math.max(...e.map(x=>x||0)));s.hp=j==0?{lat:s.lat,lon:s.lon}:off({lat:s.lat,lon:s.lon},brg(wps[l.i-1],wps[l.i])+(j==1?-1:1)*Math.PI/2,W)}));
+  T={key:tkey(),legs};$('t_st').textContent='Done. Data: SRTM/ASTER 30 m (real-world, DCS may differ).';terrainView()};
+
+function terrainView(){
+  const cv=$('t_cv'),x=cv.getContext('2d');x.clearRect(0,0,cv.width,cv.height);
+  if(!T){$('t_res').innerHTML='<span class="small">Press <b>Check terrain</b> to get the safe altitude for each leg.</span>';return}
+  if(T.key!=tkey()||T.legs.length!=wps.length-1){$('t_res').innerHTML='<span class="warn">The route or corridor changed since the last check: press Check terrain again.</span>';return}
+  const rows=[];let worst=0;
+  T.legs.forEach(l=>{const top=l.s.reduce((m,s)=>s.h>m.h?s:m,l.s[0]);l.top=top;l.req=reqAlt(top.h);l.alt=legAlt(l.i);
+    l.ok=l.alt==null?null:l.alt>=l.req;worst=Math.max(worst,l.req);
+    const a=wps[l.i-1],b=wps[l.i];
+    L.polyline([[a.lat,a.lon],[b.lat,b.lon]],{color:l.ok==null?'#3ea0ff':l.ok?'#3c3':'#e33',weight:5,opacity:.85}).addTo(layer);
+    L.circleMarker([top.hp.lat,top.hp.lon],{radius:5,color:'#e33',fillOpacity:.9}).addTo(layer).bindTooltip(Math.round(top.h).toLocaleString()+' ft (highest ground)');
+    rows.push(`<tr><td>${a.name} → ${b.name}</td><td>${Math.round(top.h).toLocaleString()}</td><td><b>${l.req.toLocaleString()}</b></td><td>${l.alt==null?'-':l.alt.toLocaleString()}</td>
+      <td>${l.ok==null?'<span class="small">no alt</span>':l.ok?'<span class="ok">OK</span>':'<span class="warn">LOW by '+(l.req-l.alt).toLocaleString()+'</span>'}</td></tr>`)});
+  const grd=wps.map((w,i)=>{const s=i==0?T.legs[0].s[0]:T.legs[i-1].s[T.legs[i-1].s.length-1];return `${w.name} ${Math.round(s.g).toLocaleString()}`}).join(' · ');
+  $('t_res').innerHTML=`<table class="small"><tr><th>Leg</th><th>Highest ground (ft)</th><th>Safe alt (ft)</th><th>Planned</th><th></th></tr>${rows.join('')}</table>
+    <div style="margin:4px 0"><b>Minimum safe altitude for the route: ${worst.toLocaleString()} ft</b></div><div class="small">Ground under waypoints (ft): ${grd}</div>
+    <div class="small">Safe altitude = highest ground within ±${tg('t_w')} nm of the leg + ${tg('t_c1')} ft (${tg('t_c2')} ft where ground is above 5,000 ft), rounded up to 100 ft. Planned = lower of the two waypoint altitudes.</div>`;
+  // profile
+  const D=T.legs.reduce((s,l)=>s+l.L,0),Wd=cv.width,Ht=cv.height,m=26,maxA=Math.max(worst,...wps.filter(w=>w.type==0).map(w=>w.alt),1000)*1.15;
+  const X=d=>m+d/D*(Wd-m-4),Y=a=>Ht-16-a/maxA*(Ht-24);
+  x.fillStyle='#8a6d3b';x.beginPath();x.moveTo(X(0),Y(0));T.legs.forEach(l=>l.s.forEach(s=>x.lineTo(X(s.d),Y(s.h))));x.lineTo(X(D),Y(0));x.fill();
+  x.strokeStyle='#e8a030';x.lineWidth=1.5;x.setLineDash([5,3]);x.beginPath();
+  T.legs.forEach(l=>{x.moveTo(X(l.d0),Y(l.req));x.lineTo(X(l.d0+l.L),Y(l.req))});x.stroke();x.setLineDash([]);
+  x.strokeStyle='#3ea0ff';x.lineWidth=2;x.beginPath();let st=false,cd=0;
+  wps.forEach((w,i)=>{if(i)cd+=T.legs[i-1].L;if(w.type==0&&w.alt>0){st?x.lineTo(X(cd),Y(w.alt)):x.moveTo(X(cd),Y(w.alt));st=true}});x.stroke();
+  x.fillStyle='#9aa';x.font='10px system-ui';x.strokeStyle='#444';x.lineWidth=1;cd=0;
+  wps.forEach((w,i)=>{if(i)cd+=T.legs[i-1].L;x.beginPath();x.moveTo(X(cd),Ht-16);x.lineTo(X(cd),Ht-12);x.stroke();x.fillText(w.name,Math.min(X(cd)-8,Wd-34),Ht-2)});
+  [0,.5,1].forEach(f=>{const a=Math.round(maxA*f/1000)*1000;x.fillText(a?a/1000+'k':'0',2,Y(a)+3)});
+  x.fillStyle='#e8a030';x.fillText('--- safe alt',Wd-110,10);x.fillStyle='#3ea0ff';x.fillText('— planned',Wd-52,10)}
+
+$('t_fix').onclick=()=>{
+  if(!T||T.key!=tkey())return msg('Check the terrain first.','warn');
+  let n=0;wps.forEach((w,i)=>{if(w.type!=0)return;const need=Math.max(...[T.legs[i-1],T.legs[i]].filter(Boolean).map(l=>l.req));
+    if(!(w.alt>=need)){w.alt=need;n++}});
+  msg(n?`Raised ${n} waypoint(s) to the safe altitude. Review, then Save to DCS.`:'All waypoints are already at or above the safe altitude.',n?'ok':'');draw()};
+['t_w','t_c1','t_c2'].forEach(id=>{const e=$(id);if(localStorage['te_'+id])e.value=localStorage['te_'+id];e.oninput=()=>{localStorage['te_'+id]=e.value;draw()}});
 let NAV=[];let curMap='';
 async function loadMaps(){const r=await (await fetch('/api/maps')).json();
   if(!r.maps.length){msg('No DCS maps found. Check the DCS folder in Settings.','warn');$('mapf').innerHTML='<option value="">No maps</option>';return}
