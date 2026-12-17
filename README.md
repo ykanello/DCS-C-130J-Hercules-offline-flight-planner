@@ -4,6 +4,8 @@ A small local web tool to plan and edit the saved routes of the **DCS C-130J Her
 
 > Unofficial fan tool. Not affiliated with Eagle Dynamics or the C-130J mod authors. It edits a game file, so read **Safety** below.
 
+![C-130J Route Editor](docs/screenshot.png)
+
 ## Features
 
 - Loads your saved C-130J routes automatically and lists them in a **Load existing** dropdown.
