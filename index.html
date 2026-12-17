@@ -8,6 +8,9 @@ input,select,button{background:#2a3037;color:#eee;border:1px solid #444;border-r
 td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{background:#2f6fed;border-color:#2f6fed}
 .row-sel{background:#26303c}.small{color:#9aa;font-size:12px}#msg{margin:8px 0;min-height:18px}.warn{color:#f0a030}.ok{color:#5c5}
 #results div{padding:3px 4px;cursor:pointer;border-bottom:1px solid #2f343a}#results div:hover{background:#2a3340}
+.grip{cursor:grab;color:#9aa;font-size:17px;padding:0 3px;user-select:none}.grip:hover{color:#fff}.hd{width:18px}.gnd{white-space:nowrap;font-size:13px;color:#9ab}
+.dl{padding-left:18px;border-left:1px solid #444}button.del{color:#f77;border-color:#6a3a3a}button.del:hover{background:#4a2326}
+#tbl tr.drop-before td{border-top:2px solid #3ea0ff}#tbl tr.drop-after td{border-bottom:2px solid #3ea0ff}
 </style></head><body>
 <div id="side">
 <h3 style="margin:0 0 6px">C-130J Route Editor</h3>
@@ -21,7 +24,7 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 
 <div style="display:flex;gap:6px;margin-bottom:4px"><button class="p" id="newr">New Route</button><select id="rsel" style="flex:1"></select><button id="delr" title="Delete this route">Delete</button></div><button id="dup">Duplicate selected</button> <span class="small" id="cnt"></span>
 <div class="small" id="info"></div><div id="msg"></div>
-<table id="tbl"><thead><tr><th>#</th><th>Name</th><th>Lat</th><th>Lon</th><th>Alt ft ASL</th><th>kt</th><th></th></tr></thead><tbody></tbody></table>
+<table id="tbl"><thead><tr><th></th><th>#</th><th>Name</th><th>Lat</th><th>Lon</th><th title="Ground elevation (online SRTM)">Ground ft</th><th>Alt ft ASL</th><th>kt</th><th></th></tr></thead><tbody></tbody></table>
 <p><button class="p" id="save">Save to DCS</button> <button id="reload">Revert</button> <span class="small" id="dist"></span></p>
 <hr style="border-color:#333"><b>Fuel estimate</b> <span class="small">(rough, adjust to what you see in the sim)</span>
 <table id="fuel" style="margin-top:4px"><tr><td><b>Cargo (lb)</b></td><td><input id="f_cargo" value="0"></td><td>Empty weight (lb)</td><td><input id="f_oew" value="75000"></td></tr>
@@ -73,24 +76,44 @@ function pick(){if(cur.map){if(curMap!=cur.map)selectMap(cur.map);msg('')}
 $('reload').onclick=()=>{if(cur){pick();msg('')}};
 function nm(a,b){const R=3440.065,t=x=>x*Math.PI/180,dl=t(b.lat-a.lat),dn=t(b.lon-a.lon);
   const h=Math.sin(dl/2)**2+Math.cos(t(a.lat))*Math.cos(t(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+const GC={};                       // ground elevation cache in ft, key "lat,lon"
+const gk=w=>w.lat.toFixed(4)+','+w.lon.toFixed(4);
+let gTimer=null,dragI=-1,lastDel=null;
+function needGround(){clearTimeout(gTimer);gTimer=setTimeout(async()=>{
+  const miss=wps.filter(w=>!(gk(w) in GC));if(!miss.length)return;
+  try{const r=await (await fetch('/api/elevation',{method:'POST',body:JSON.stringify({points:miss.map(w=>[w.lat,w.lon])})})).json();
+    miss.forEach((w,i)=>{GC[gk(w)]=r.elev&&r.elev[i]!=null?r.elev[i]*3.28084:null})}
+  catch(e){miss.forEach(w=>GC[gk(w)]=null)}
+  draw()},700)}
+function clearMarks(){document.querySelectorAll('#tbl tr.drop-before,#tbl tr.drop-after').forEach(t=>t.classList.remove('drop-before','drop-after'))}
+function moveWp(from,to){if(from<1||from>=wps.length-1)return;const it=wps.splice(from,1)[0];if(to>from)to--;
+  to=Math.max(1,Math.min(wps.length-1,to));wps.splice(to,0,it);sel=to;draw()}
 function draw(){
   const tb=document.querySelector('#tbl tbody');tb.innerHTML='';layer.clearLayers();let d=0;
   wps.forEach((w,i)=>{
     const ap=w.type!=0;if(i)d+=nm(wps[i-1],w);
+    const g=GC[gk(w)],low=!ap&&w.alt>0&&g!=null&&w.alt<g+tg('t_c1');
     const tr=document.createElement('tr');if(i==sel)tr.className='row-sel';
-    tr.innerHTML=`<td>${i+1}</td><td><input value="${w.name}" ${ap?'disabled':''} data-k="name" maxlength="6"></td>
+    tr.innerHTML=`<td class="hd">${ap?'':'<span class="grip" draggable="true" title="Drag up or down to reorder">⠿</span>'}</td><td>${i+1}</td><td><input value="${w.name}" ${ap?'disabled':''} data-k="name" maxlength="6"></td>
     <td><input value="${w.lat.toFixed(5)}" ${ap?'disabled':''} data-k="lat"></td><td><input value="${w.lon.toFixed(5)}" ${ap?'disabled':''} data-k="lon"></td>
+    <td class="gnd" ${low?'style="color:#f66" title="Altitude is less than ground + clearance"':''}>${g===undefined?'…':g===null?'n/a':Math.round(g).toLocaleString()}</td>
     <td><input value="${ap?'':w.alt}" ${ap?'disabled':''} data-k="alt"></td><td><input value="${w.spd>0?w.spd:''}" placeholder="auto" data-k="spd"></td>
-    <td>${ap?'':'<button data-a="up">↑</button><button data-a="dn">↓</button><button data-a="rm">✕</button>'}</td>`;
+    <td class="dl">${ap?'':'<button class="del" data-a="rm" title="Delete this waypoint">✕</button>'}</td>`;
     tr.querySelectorAll('input').forEach(inp=>inp.onchange=()=>{const k=inp.dataset.k;w[k]=k=='name'?inp.value.toUpperCase():(k=='spd'&&inp.value.trim()===''?-999:parseFloat(inp.value));draw()});
-    tr.querySelectorAll('button').forEach(b=>b.onclick=()=>{const a=b.dataset.a;
-      if(a=='rm')wps.splice(i,1);else{const j=a=='up'?i-1:i+1;if(wps[j]&&wps[j].type==0)[wps[i],wps[j]]=[wps[j],wps[i]]}draw()});
-    tr.onclick=e=>{if(e.target.tagName!='INPUT'&&e.target.tagName!='BUTTON'){sel=i;map.panTo([w.lat,w.lon]);draw()}};
+    const del=tr.querySelector('.del');if(del)del.onclick=()=>{lastDel={i,w};wps.splice(i,1);sel=-1;draw();
+      $('msg').className='';$('msg').innerHTML='Deleted '+w.name+' <button id="undo">Undo</button>';
+      $('undo').onclick=()=>{wps.splice(Math.min(lastDel.i,wps.length-1),0,lastDel.w);$('msg').textContent='';draw()}};
+    const gr=tr.querySelector('.grip');
+    if(gr){gr.ondragstart=e=>{dragI=i;e.dataTransfer.setData('text/plain',String(i));e.dataTransfer.effectAllowed='move';tr.style.opacity='.4'};
+      gr.ondragend=()=>{dragI=-1;tr.style.opacity='';clearMarks()}}
+    tr.ondragover=e=>{if(dragI<0)return;e.preventDefault();const r=tr.getBoundingClientRect();clearMarks();tr.classList.add(e.clientY>r.top+r.height/2?'drop-after':'drop-before')};
+    tr.ondrop=e=>{if(dragI<0)return;e.preventDefault();const r=tr.getBoundingClientRect(),to=i+(e.clientY>r.top+r.height/2?1:0),from=dragI;dragI=-1;clearMarks();moveWp(from,to)};
+    tr.onclick=e=>{if(!['INPUT','BUTTON'].includes(e.target.tagName)){sel=i;map.panTo([w.lat,w.lon]);draw()}};
     tb.appendChild(tr);
     const m=L.marker([w.lat,w.lon],{draggable:!ap,title:w.name}).addTo(layer).bindTooltip(`${i+1} ${w.name}`,{permanent:true,direction:'right'});
     m.on('dragend',e=>{const p=e.target.getLatLng();w.lat=p.lat;w.lon=p.lng;draw()});
   });
-  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);terrainView();
+  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);terrainView();needGround();
 }
 function addWp(name,lat,lon){const n=wps.length-1,prev=wps[n-1]||wps[0];
   wps.splice(n,0,{name:(name||'WPT'+n).slice(0,6).toUpperCase(),type:0,lat,lon,alt:prev.type==0?prev.alt:5000,spd:prev.spd||265});draw()}
