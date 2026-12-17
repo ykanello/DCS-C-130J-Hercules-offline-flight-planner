@@ -25,7 +25,8 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 <div style="display:flex;gap:6px;margin-bottom:4px"><button class="p" id="newr">New Route</button><select id="rsel" style="flex:1"></select><button id="delr" title="Delete this route">Delete</button></div><button id="dup">Duplicate selected</button> <span class="small" id="cnt"></span>
 <div class="small" id="info"></div><div id="msg"></div>
 <table id="tbl"><thead><tr><th></th><th>#</th><th>Name</th><th>Lat</th><th>Lon</th><th title="Ground elevation (online SRTM)">Ground ft</th><th>Alt ft ASL</th><th>kt</th><th></th></tr></thead><tbody></tbody></table>
-<p><button class="p" id="save">Save to DCS</button> <button id="reload">Revert</button> <span class="small" id="dist"></span></p>
+<p style="margin-bottom:2px"><button class="p" id="save">Save to DCS</button> <button id="reload">Revert</button></p>
+<div id="dist" style="margin:2px 0 6px;font-size:14px"></div>
 <hr style="border-color:#333"><b>Fuel estimate</b> <span class="small">(rough, adjust to what you see in the sim)</span>
 <table id="fuel" style="margin-top:4px"><tr><td><b>Cargo (lb)</b></td><td><input id="f_cargo" value="0"></td><td>Empty weight (lb)</td><td><input id="f_oew" value="75000"></td></tr>
 <tr><td>Default speed (kt)</td><td><input id="f_tas" value="280"></td><td>Burn (lb/h) at ref weight</td><td><input id="f_burn" value="5200"></td></tr>
@@ -132,6 +133,7 @@ function fuel(d){const g=id=>parseFloat($(id).value)||0;
     const f=fly(tow);trip=f.trip;con=trip*g('f_con')/100;res=g('f_res')/60*rate(f.ldg);
     const n=g('f_to')+trip+con+g('f_ldg')+res;if(Math.abs(n-need)<1){need=n;break}need=n}
   const tow=zfw+need-g('f_to'),r=x=>Math.round(x/10)*10,over=tow>g('f_mtow');
+  $('dist').innerHTML=`<b>${d.toFixed(0)} nm</b> · <b>${Math.floor(hrs)}h ${String(Math.round(hrs%1*60)).padStart(2,'0')}m</b> · fuel to load <b style="color:#7cf">${r(need).toLocaleString()} lb</b> (${r(need*0.4536).toLocaleString()} kg)${over?' <span class="warn">· over max takeoff weight</span>':''}`;
   $('fres').innerHTML=`Distance <b>${d.toFixed(0)} nm</b> · time <b>${Math.floor(hrs)}h ${Math.round(hrs%1*60)}m</b> · avg burn <b>${Math.round(trip/hrs||0).toLocaleString()} lb/h</b><br>
   Trip ${r(trip).toLocaleString()} lb + contingency ${r(con).toLocaleString()} + taxi/takeoff ${g('f_to')} + landing ${g('f_ldg')} + reserve ${r(res).toLocaleString()}<br>
   <span style="font-size:16px">Fuel to load: <b>${r(need).toLocaleString()} lb</b> (${r(need*0.4536).toLocaleString()} kg)</span><br>
