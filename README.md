@@ -10,7 +10,7 @@ A small local web tool to plan and edit the saved routes of the **DCS C-130J Her
 
 - Loads your saved C-130J routes automatically and lists them in a **Load existing** dropdown.
 - **New Route**, **Duplicate** and **Delete** routes.
-- Edit waypoints: name, latitude/longitude, altitude (ft ASL) and speed (kt). Drag markers on the map, click the map to add a waypoint, reorder or remove waypoints.
+- Edit waypoints: name, latitude/longitude, altitude (ft ASL) and speed (kt). Drag markers on the map, Shift+click the map to add a waypoint, reorder or remove waypoints.
 - Scans your installed DCS maps and lists their **airports, ILS, NDB, VOR/TACAN** and other navaids in tabs. Picking a saved route selects its map automatically; if that map is not installed you get a message.
 - **Fuel estimate** with cargo weight, per-leg speeds, contingency and reserve, and a warning if you go over max takeoff weight.
 - **Terrain and safe altitude** (night / IMC planning): samples the ground along every leg and in a corridor either side, then shows the highest ground, the safe altitude and a terrain profile. Legs turn green or red on the map depending on whether your planned altitude is safe.

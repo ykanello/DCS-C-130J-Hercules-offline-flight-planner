@@ -52,7 +52,7 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 
 <hr style="border-color:#333"><b>Add from navaids</b> <select id="mapf"></select>
 <div id="tabs" style="display:flex;gap:4px;flex-wrap:wrap;margin:6px 0"></div><input id="q" placeholder="search name / id (e.g. KHM)" style="width:100%;margin:4px 0"><div id="results" style="max-height:220px;overflow:auto"></div>
-<p class="small">Click the map to add a free waypoint (inserted before the destination). Drag markers to move. Origin/destination (airports) can only have their speed edited here.</p>
+<p class="small"><b>Shift+click</b> the map to add a free waypoint (inserted before the destination). Drag markers to move. Origin/destination (airports) can only have their speed edited here.</p>
 </div><div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
@@ -127,7 +127,11 @@ function draw(){
 }
 function addWp(name,lat,lon){const n=wps.length-1,prev=wps[n-1]||wps[0];
   wps.splice(n,0,{name:(name||'WPT'+n).slice(0,6).toUpperCase(),type:0,lat,lon,alt:prev.type==0?prev.alt:5000,spd:prev.spd||265});draw()}
-map.on('click',e=>{if(pickMode){pickMode=false;map.getContainer().style.cursor='';$('th_p').value=toMGRS(e.latlng.lat,e.latlng.lng);$('th_st').className='small';$('th_st').textContent='Position set. Enter a name and radius, then Add threat.';return}addWp('',e.latlng.lat,e.latlng.lng)});
+map.on('click',e=>{if(pickMode){pickMode=false;map.getContainer().style.cursor='';$('th_p').value=toMGRS(e.latlng.lat,e.latlng.lng);$('th_st').className='small';$('th_st').textContent='Position set. Enter a name and radius, then Add threat.';return}
+  if(!e.originalEvent.shiftKey)return;                      // plain clicks only move around; Shift+click adds a waypoint
+  if(!cur||wps.length<2){msg('Load or create a route first.','warn');return}
+  addWp('',e.latlng.lat,e.latlng.lng)});
+map.boxZoom.disable();                                          // Shift+drag zoom would clash with Shift+click
 
 function fuel(d){const g=id=>parseFloat($(id).value)||0;
   ['f_cargo','f_oew','f_tas','f_burn','f_ref','f_mtow','f_to','f_ldg','f_res','f_con'].forEach(id=>localStorage['fe_'+id]=$(id).value);
