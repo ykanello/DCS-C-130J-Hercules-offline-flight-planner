@@ -11,6 +11,7 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 .grip{cursor:grab;color:#9aa;font-size:17px;padding:0 3px;user-select:none}.grip:hover{color:#fff}.hd{width:18px}.gnd{white-space:nowrap;font-size:13px;color:#9ab}
 .dl{padding-left:18px;border-left:1px solid #444}button.del{color:#f77;border-color:#6a3a3a}button.del:hover{background:#4a2326}
 #tbl tr.drop-before td{border-top:2px solid #3ea0ff}#tbl tr.drop-after td{border-bottom:2px solid #3ea0ff}
+.thtip{background:transparent!important;border:0!important;box-shadow:none!important;color:#ff7b7b;font-weight:700;font-size:12px}.leaflet-tooltip.thtip::before{display:none}
 </style></head><body>
 <div id="side">
 <h3 style="margin:0 0 6px">C-130J Route Editor</h3>
@@ -27,6 +28,7 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 <table id="tbl"><thead><tr><th></th><th>#</th><th>Name</th><th>Lat</th><th>Lon</th><th title="Ground elevation (online SRTM)">Ground ft</th><th>Alt ft ASL</th><th>kt</th><th></th></tr></thead><tbody></tbody></table>
 <p style="margin-bottom:2px"><button class="p" id="save">Save to DCS</button> <button id="reload">Revert</button></p>
 <div id="dist" style="margin:2px 0 6px;font-size:14px"></div>
+<div id="thw" style="margin:0 0 6px;font-size:13px"></div>
 <hr style="border-color:#333"><b>Fuel estimate</b> <span class="small">(rough, adjust to what you see in the sim)</span>
 <table id="fuel" style="margin-top:4px"><tr><td><b>Cargo (lb)</b></td><td><input id="f_cargo" value="0"></td><td>Empty weight (lb)</td><td><input id="f_oew" value="75000"></td></tr>
 <tr><td>Default speed (kt)</td><td><input id="f_tas" value="280"></td><td>Burn (lb/h) at ref weight</td><td><input id="f_burn" value="5200"></td></tr>
@@ -40,6 +42,13 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 <p style="margin:6px 0"><button id="t_go" class="p">Check terrain</button> <button id="t_fix">Raise to safe altitude</button> <span id="t_st" class="small"></span></p>
 <canvas id="t_cv" width="520" height="150" style="width:100%;background:#14181d;border:1px solid #333"></canvas>
 <div id="t_res" style="margin:4px 0"></div>
+<hr style="border-color:#333"><b>Threats and no-go rings</b> <span class="small">(drawn on the map and checked against every leg)</span>
+<div style="display:grid;grid-template-columns:90px 1fr 70px;gap:4px;margin:4px 0">
+<input id="th_n" placeholder="Name" maxlength="10"><input id="th_p" placeholder="MGRS or lat/lon, e.g. 37S CU 07005 10356"><input id="th_r" placeholder="NM" value="20"></div>
+<button id="th_add" class="p">Add threat</button> <button id="th_pick">Pick on map</button> <span id="th_st" class="small"></span>
+<table id="th_tbl" class="small" style="margin-top:4px"></table>
+<details id="th_cni" style="margin-top:4px"><summary class="small">What to type in the CNI (TACTICAL PLOT)</summary><div id="th_cnit" class="small" style="margin-top:4px"></div></details>
+
 
 <hr style="border-color:#333"><b>Add from navaids</b> <select id="mapf"></select>
 <div id="tabs" style="display:flex;gap:4px;flex-wrap:wrap;margin:6px 0"></div><input id="q" placeholder="search name / id (e.g. KHM)" style="width:100%;margin:4px 0"><div id="results" style="max-height:220px;overflow:auto"></div>
@@ -114,11 +123,11 @@ function draw(){
     const m=L.marker([w.lat,w.lon],{draggable:!ap,title:w.name}).addTo(layer).bindTooltip(`${i+1} ${w.name}`,{permanent:true,direction:'right'});
     m.on('dragend',e=>{const p=e.target.getLatLng();w.lat=p.lat;w.lon=p.lng;draw()});
   });
-  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);terrainView();needGround();
+  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);terrainView();needGround();thCheck();
 }
 function addWp(name,lat,lon){const n=wps.length-1,prev=wps[n-1]||wps[0];
   wps.splice(n,0,{name:(name||'WPT'+n).slice(0,6).toUpperCase(),type:0,lat,lon,alt:prev.type==0?prev.alt:5000,spd:prev.spd||265});draw()}
-map.on('click',e=>addWp('',e.latlng.lat,e.latlng.lng));
+map.on('click',e=>{if(pickMode){pickMode=false;map.getContainer().style.cursor='';$('th_p').value=toMGRS(e.latlng.lat,e.latlng.lng);$('th_st').className='small';$('th_st').textContent='Position set. Enter a name and radius, then Add threat.';return}addWp('',e.latlng.lat,e.latlng.lng)});
 
 function fuel(d){const g=id=>parseFloat($(id).value)||0;
   ['f_cargo','f_oew','f_tas','f_burn','f_ref','f_mtow','f_to','f_ldg','f_res','f_con'].forEach(id=>localStorage['fe_'+id]=$(id).value);
@@ -203,6 +212,115 @@ $('t_fix').onclick=()=>{
     if(!(w.alt>=need)){w.alt=need;n++}});
   msg(n?`Raised ${n} waypoint(s) to the safe altitude. Review, then Save to DCS.`:'All waypoints are already at or above the safe altitude.',n?'ok':'');draw()};
 ['t_w','t_c1','t_c2'].forEach(id=>{const e=$(id);if(localStorage['te_'+id])e.value=localStorage['te_'+id];e.oninput=()=>{localStorage['te_'+id]=e.value;draw()}});
+/* ---------- coordinates: MGRS / UTM / degrees-minutes ---------- */
+const MG={a:6378137,f:1/298.257223563,k0:.9996};
+const MG_n=MG.f/(2-MG.f);
+const MG_A=MG.a/(1+MG_n)*(1+MG_n**2/4+MG_n**4/64);
+const MG_al=[MG_n/2-2*MG_n**2/3+5*MG_n**3/16,13*MG_n**2/48-3*MG_n**3/5,61*MG_n**3/240];
+const MG_be=[MG_n/2-2*MG_n**2/3+37*MG_n**3/96,MG_n**2/48+MG_n**3/15,17*MG_n**3/480];
+const MG_de=[2*MG_n-2*MG_n**2/3-2*MG_n**3,7*MG_n**2/3-8*MG_n**3/5,56*MG_n**3/15];
+const MG_COL=['ABCDEFGH','JKLMNPQR','STUVWXYZ'],MG_ROW='ABCDEFGHJKLMNPQRSTUV',MG_BAND='CDEFGHJKLMNPQRSTUVWX';
+const g_rad=d=>d*Math.PI/180,g_deg=r=>r*180/Math.PI;
+function utmFwd(lat,lon,zone){
+  zone=zone||Math.floor((lon+180)/6)+1;const l0=g_rad((zone-1)*6-180+3),p=g_rad(lat),dl=g_rad(lon)-l0;
+  const c=2*Math.sqrt(MG_n)/(1+MG_n),t=Math.sinh(Math.atanh(Math.sin(p))-c*Math.atanh(c*Math.sin(p)));
+  const xi0=Math.atan2(t,Math.cos(dl)),eta0=Math.atanh(Math.sin(dl)/Math.sqrt(1+t*t));
+  let xi=xi0,eta=eta0;
+  MG_al.forEach((al,j)=>{const m=2*(j+1);xi+=al*Math.sin(m*xi0)*Math.cosh(m*eta0);eta+=al*Math.cos(m*xi0)*Math.sinh(m*eta0)});
+  return {zone,E:500000+MG.k0*MG_A*eta,N:(lat<0?1e7:0)+MG.k0*MG_A*xi}}
+function utmInv(E,N,zone,south){
+  const l0=g_rad((zone-1)*6-180+3),xi0=(N-(south?1e7:0))/(MG.k0*MG_A),eta0=(E-500000)/(MG.k0*MG_A);
+  let xi=xi0,eta=eta0;
+  MG_be.forEach((b,j)=>{const m=2*(j+1);xi-=b*Math.sin(m*xi0)*Math.cosh(m*eta0);eta-=b*Math.cos(m*xi0)*Math.sinh(m*eta0)});
+  const chi=Math.asin(Math.sin(xi)/Math.cosh(eta));let p=chi;MG_de.forEach((d,j)=>{p+=d*Math.sin(2*(j+1)*chi)});
+  return {lat:g_deg(p),lon:g_deg(l0+Math.atan2(Math.sinh(eta),Math.cos(xi)))}}
+function toMGRS(lat,lon,prec){
+  prec=prec==null?5:prec;const u=utmFwd(lat,lon),z=u.zone;
+  const b=MG_BAND[Math.max(0,Math.min(19,Math.floor((lat+80)/8)))];
+  const col=MG_COL[(z-1)%3][Math.floor(u.E/1e5)-1],row=MG_ROW[(Math.floor(u.N/1e5)+(z%2?0:5))%20];
+  const f=Math.pow(10,5-prec),e=String(Math.floor((u.E%1e5)/f)).padStart(prec,'0'),n=String(Math.floor((u.N%1e5)/f)).padStart(prec,'0');
+  return `${z}${b} ${col}${row} ${e} ${n}`.trim()}
+function fromMGRS(s){
+  const m=/^\s*(\d{1,2})\s*([C-HJ-NP-X])\s*([A-HJ-NP-Z])\s*([A-HJ-NP-V])\s*([\d\s]*)$/i.exec(s||'');if(!m)return null;
+  const z=+m[1],band=m[2].toUpperCase(),col=m[3].toUpperCase(),row=m[4].toUpperCase(),d=m[5].replace(/\s+/g,'');
+  if(z<1||z>60||d.length%2||d.length>10)return null;
+  const p=d.length/2,sc=Math.pow(10,5-p),eD=p?+d.slice(0,p)*sc:0,nD=p?+d.slice(p)*sc:0;
+  const ci=MG_COL[(z-1)%3].indexOf(col);if(ci<0)return null;
+  const E=(ci+1)*1e5+eD,ri=(MG_ROW.indexOf(row)-(z%2?0:5)+20)%20,bi=MG_BAND.indexOf(band),south=band<'N';
+  for(let k=0;k<6;k++){const r=utmInv(E,ri*1e5+k*2e6+nD,z,south);
+    if(Math.floor((r.lat+80)/8)===bi)return r}
+  return null}
+function fmtDM(lat,lon){
+  const f=(v,pos,neg,w)=>{const h=v<0?neg:pos;v=Math.abs(v);let d=Math.floor(v),m=(v-d)*60;if(+m.toFixed(1)>=60){d++;m=0}
+    return h+String(d).padStart(w,'0')+'°'+m.toFixed(1).padStart(4,'0')+"'"};
+  return f(lat,'N','S',2)+' '+f(lon,'E','W',3)}
+function parsePos(str){
+  str=(str||'').trim();if(!str)return null;
+  const mg=fromMGRS(str);if(mg)return mg;
+  const s=str.toUpperCase().replace(/[°º'′"″,;]/g,' ').replace(/\s+/g,' ').trim();
+  if(!/[NSEW]/.test(s)){const n=s.match(/-?\d+(?:\.\d+)?/g);
+    if(n&&n.length==2){const la=+n[0],lo=+n[1];if(Math.abs(la)<=90&&Math.abs(lo)<=180)return{lat:la,lon:lo}}return null}
+  const parts=/^[NSEW]/.test(s)?s.split(/(?=[NSEW])/):s.split(/(?<=[NSEW])/);
+  let lat=null,lon=null;
+  for(const p of parts){
+    const h=p.match(/[NSEW]/);const nums=(p.match(/\d+(?:\.\d+)?/g)||[]).map(Number);if(!h||!nums.length||nums.length>3)return null;
+    const ns=h[0]=='N'||h[0]=='S';let v;
+    if(nums.length==1){v=nums[0];if(v>(ns?90:180)){const d=Math.floor(v/100);v=d+(v-d*100)/60}}   // compact DDMM.m
+    else v=nums[0]+nums[1]/60+(nums[2]||0)/3600;
+    if(h[0]=='S'||h[0]=='W')v=-v;
+    if(ns){if(lat!==null)return null;lat=v}else{if(lon!==null)return null;lon=v}}
+  if(lat===null||lon===null||Math.abs(lat)>90||Math.abs(lon)>180)return null;
+  return {lat,lon}}
+/* ---------- threats / no-go rings ---------- */
+let THREATS=[];try{THREATS=JSON.parse(localStorage.getItem('tp_threats')||'[]')}catch(e){}
+let thLayer=L.layerGroup().addTo(map),pickMode=false;
+const thSave=()=>localStorage.setItem('tp_threats',JSON.stringify(THREATS));
+const thEsc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function thDraw(){thLayer.clearLayers();
+  THREATS.forEach(t=>{
+    L.circle([t.lat,t.lon],{radius:t.r*1852,color:'#ff3b3b',weight:2,fillColor:'#ff3b3b',fillOpacity:.14,interactive:false}).addTo(thLayer)
+      .bindTooltip(thEsc(t.name)+' '+t.r+' nm',{permanent:true,direction:'center',className:'thtip'});
+    L.circleMarker([t.lat,t.lon],{radius:3,color:'#ff3b3b',fillOpacity:1,interactive:false}).addTo(thLayer)})}
+function thRender(){
+  $('th_tbl').innerHTML=THREATS.length?'<tr><th>Name</th><th>Position (MGRS)</th><th>Radius nm</th><th></th></tr>'+THREATS.map((t,i)=>
+    `<tr><td><input value="${thEsc(t.name)}" data-i="${i}" data-k="name" maxlength="10"></td><td><input value="${toMGRS(t.lat,t.lon)}" data-i="${i}" data-k="pos"></td>
+     <td><input value="${t.r}" data-i="${i}" data-k="r" style="width:55px"></td><td><button class="del" data-i="${i}" title="Delete this threat">✕</button></td></tr>`).join('')
+    :'<tr><td class="small">No threats yet.</td></tr>';
+  $('th_tbl').querySelectorAll('input').forEach(inp=>inp.onchange=()=>{
+    const t=THREATS[+inp.dataset.i],k=inp.dataset.k;
+    if(k=='name')t.name=inp.value.toUpperCase().slice(0,10);
+    else if(k=='r'){const v=parseFloat(inp.value);if(v>0)t.r=v}
+    else{const p=parsePos(inp.value);if(p){t.lat=p.lat;t.lon=p.lon}else{$('th_st').className='warn';$('th_st').textContent='Cannot read that position.'}}
+    thSave();thDraw();thRender();draw()});
+  $('th_tbl').querySelectorAll('.del').forEach(b=>b.onclick=()=>{THREATS.splice(+b.dataset.i,1);thSave();thDraw();thRender();draw()});
+  $('th_cnit').innerHTML=THREATS.length?THREATS.map(t=>`<div style="margin:3px 0"><b>${thEsc(t.name)}</b>: R1 <code>${thEsc(t.name)}</code> · L3 <code>${toMGRS(t.lat,t.lon).replace(/ /g,'')}</code>
+    (or <code>${fmtDM(t.lat,t.lon)}</code>) · L4 <code>${t.r}</code></div>`).join(''):'Add a threat first.'}
+// legs that enter a ring: closest approach and how far inside
+function thCheck(){
+  const el=$('thw');if(!el)return;
+  if(!THREATS.length||wps.length<2){el.innerHTML='';return}
+  const hits=[];
+  THREATS.forEach(t=>{
+    const k=60*Math.cos(t.lat*Math.PI/180),P=w=>({x:(w.lon-t.lon)*k,y:(w.lat-t.lat)*60});
+    for(let i=1;i<wps.length;i++){
+      const A=P(wps[i-1]),B=P(wps[i]),dx=B.x-A.x,dy=B.y-A.y,a=dx*dx+dy*dy;
+      const u=a?Math.max(0,Math.min(1,-(A.x*dx+A.y*dy)/a)):0,dmin=Math.hypot(A.x+dx*u,A.y+dy*u);
+      if(dmin>=t.r)continue;
+      let t1=0,t2=1;
+      if(a){const b=2*(A.x*dx+A.y*dy),c=A.x*A.x+A.y*A.y-t.r*t.r,disc=b*b-4*a*c;
+        if(disc>0){const s=Math.sqrt(disc);t1=Math.max(0,(-b-s)/(2*a));t2=Math.min(1,(-b+s)/(2*a))}}
+      hits.push({t,from:wps[i-1],to:wps[i],dmin,inside:Math.max(0,t2-t1)*Math.sqrt(a)});
+      L.polyline([[wps[i-1].lat,wps[i-1].lon],[wps[i].lat,wps[i].lon]],{color:'#ff3b3b',weight:6,opacity:.75,dashArray:'3 9',interactive:false}).addTo(layer)}});
+  el.innerHTML=hits.length?hits.map(h=>`<div class="warn">⚠ ${thEsc(h.from.name)} → ${thEsc(h.to.name)} enters <b>${thEsc(h.t.name)}</b> (${h.t.r} nm ring): ${h.inside.toFixed(1)} nm inside, closest ${h.dmin.toFixed(1)} nm from the centre</div>`).join('')
+    :'<div class="ok">No leg enters a threat ring.</div>'}
+$('th_add').onclick=()=>{
+  const name=($('th_n').value.trim()||'THR'+(THREATS.length+1)).toUpperCase().slice(0,10),pos=parsePos($('th_p').value),r=parseFloat($('th_r').value);
+  if(!pos){$('th_st').className='warn';$('th_st').textContent="Cannot read the position. Try 37S CU 07005 10356, N34°25.0' E036°54.0' or 34.4167, 36.9";return}
+  if(!(r>0)){$('th_st').className='warn';$('th_st').textContent='Enter a ring radius in NM.';return}
+  THREATS.push({name,lat:pos.lat,lon:pos.lon,r});thSave();$('th_n').value='';$('th_p').value='';$('th_st').textContent='';
+  thDraw();thRender();draw();map.panTo([pos.lat,pos.lon])};
+$('th_pick').onclick=()=>{pickMode=true;map.getContainer().style.cursor='crosshair';$('th_st').className='small';$('th_st').textContent='Click the map to set the threat position…'};
+thDraw();thRender();
 let NAV=[];let curMap='';
 async function loadMaps(){const r=await (await fetch('/api/maps')).json();
   if(!r.maps.length){msg('No DCS maps found. Check the DCS folder in Settings.','warn');$('mapf').innerHTML='<option value="">No maps</option>';return}

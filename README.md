@@ -14,6 +14,7 @@ A small local web tool to plan and edit the saved routes of the **DCS C-130J Her
 - Scans your installed DCS maps and lists their **airports, ILS, NDB, VOR/TACAN** and other navaids in tabs. Picking a saved route selects its map automatically; if that map is not installed you get a message.
 - **Fuel estimate** with cargo weight, per-leg speeds, contingency and reserve, and a warning if you go over max takeoff weight.
 - **Terrain and safe altitude** (night / IMC planning): samples the ground along every leg and in a corridor either side, then shows the highest ground, the safe altitude and a terrain profile. Legs turn green or red on the map depending on whether your planned altitude is safe.
+- **Threats and no-go rings**: enter a threat position (MGRS, degrees-minutes or decimal) and a ring radius, see it drawn on the map, and get a warning for every leg that enters a ring. The panel also lists what to type into the CNI's TACTICAL PLOT page.
 - Automatic, timestamped backup of the database before every change.
 
 ## Requirements
@@ -64,6 +65,12 @@ A rough planning aid, not simulator data. Burn rate scales with aircraft weight 
 Press **Check terrain**. For each leg the tool takes a point every 2 nm (wider spacing on very long routes) along the track and at ±corridor nm either side (default 5 nm), asks the free [OpenTopoData](https://www.opentopodata.org/) service for the real-world ground height (SRTM 30 m, ASTER 30 m where SRTM has no data), and takes the highest value. Safe altitude = that height + clearance (default 1,000 ft, 2,000 ft where the ground is above 5,000 ft), rounded up to 100 ft. **Raise to safe altitude** lifts editable waypoints that are lower than needed (it never lowers anything); then review and Save.
 
 Limits: it needs an internet connection (route coordinates are sent to opentopodata.org, nothing else); the data is real-world, and the DCS terrain can differ by tens of metres, so keep a margin; it ignores obstacles and the turns between waypoints; waypoints that are procedure fixes (names starting with `*`) cannot be edited, so their legs show "no alt". It is a planning aid, not a navigation instrument.
+
+## Threats and no-go rings: what it is
+
+In **Threats and no-go rings**, give each threat a name, a position and a radius in nautical miles. Positions can be MGRS (`37S CU 07005 10356`), degrees-minutes (`N34°25.0' E036°54.0'`) or decimal (`34.4167, 36.9`), or use **Pick on map**. Each threat is drawn as a red ring, and every leg that enters a ring is listed under the route summary with the distance inside the ring and the closest approach, and drawn as a red dashed line. Threats are remembered in your browser (not in the DCS database).
+
+The C-130J CNI can only draw a red ring with a label (nav-radar and digital map, with the tactical overlay on); it does not route around it or warn you. **What to type in the CNI** lists the values for each threat: on the mission computer's **TACTICAL PLOT** page, R1 is the label, L3 the centre (MGRS works) and L4 the radius. This is from the manual and has not been tested in the sim.
 
 ## Safety
 
