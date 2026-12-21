@@ -68,7 +68,7 @@ Limits: it needs an internet connection (route coordinates are sent to opentopod
 
 ## Threats and no-go rings: what it is
 
-In **Threats and no-go rings**, give each threat a name, a position and a radius in nautical miles. Positions can be MGRS (`37S CU 07005 10356`), degrees-minutes (`N34°25.0' E036°54.0'`) or decimal (`34.4167, 36.9`), or use **Pick on map**. Each threat is drawn as a red ring, and every leg that enters a ring is listed under the route summary with the distance inside the ring and the closest approach, and drawn as a red dashed line. Threats are remembered in your browser (not in the DCS database).
+In **Threats and no-go rings**, give each threat a name, a position and a radius in nautical miles. Positions can be MGRS (`37S CU 07005 10356`), degrees-minutes (`N34°25.0' E036°54.0'`) or decimal (`34.4167, 36.9`), or use **Pick on map**. Each threat is drawn as a red ring, and every leg that enters a ring is listed under the route summary with the distance inside the ring and the closest approach, and drawn as a red dashed line. A radius of 0 shows the threat as a labelled marker only, with no ring and no warnings (useful for AAA). Threats are saved in `threats.json` next to the server (not in the DCS database).
 
 The C-130J CNI can only draw a red ring with a label (nav-radar and digital map, with the tactical overlay on); it does not route around it or warn you. **What to type in the CNI** lists the values for each threat: on the mission computer's **TACTICAL PLOT** page, R1 is the label, L3 the centre (MGRS works) and L4 the radius. This is from the manual and has not been tested in the sim.
 

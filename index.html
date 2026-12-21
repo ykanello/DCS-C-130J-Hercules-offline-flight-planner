@@ -279,9 +279,10 @@ const thEsc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 function thDraw(){thLayer.clearLayers();
   THREATS.forEach(t=>{
     const c=t.cleared?'#7a8591':'#ff3b3b';
-    L.circle([t.lat,t.lon],{radius:t.r*1852,color:c,weight:t.cleared?1:2,dashArray:t.cleared?'4 6':null,fillColor:c,fillOpacity:t.cleared?.04:.14,interactive:false}).addTo(thLayer)
+    if(t.r>0)L.circle([t.lat,t.lon],{radius:t.r*1852,color:c,weight:t.cleared?1:2,dashArray:t.cleared?'4 6':null,fillColor:c,fillOpacity:t.cleared?.04:.14,interactive:false}).addTo(thLayer)
       .bindTooltip(thEsc(t.name)+(t.cleared?' cleared':' '+t.r+' nm'),{permanent:true,direction:'center',className:t.cleared?'thtip thdone':'thtip'});
-    L.circleMarker([t.lat,t.lon],{radius:3,color:c,fillOpacity:1,interactive:false}).addTo(thLayer)})}
+    const m=L.circleMarker([t.lat,t.lon],{radius:t.r>0?3:5,color:c,fillOpacity:1,interactive:false}).addTo(thLayer);
+    if(!(t.r>0))m.bindTooltip(thEsc(t.name)+' (no ring)',{permanent:true,direction:'right',className:'thtip thdone'})})}
 function thRender(){
   $('th_tbl').innerHTML=THREATS.length?'<tr><th title="Tick when the threat has been destroyed">Cleared</th><th>Name</th><th>Position (MGRS)</th><th>Radius nm</th><th></th></tr>'+THREATS.map((t,i)=>
     `<tr${t.cleared?' style="opacity:.5"':''}><td><input type="checkbox" data-i="${i}" data-k="cleared" ${t.cleared?'checked':''} style="width:auto" title="Destroyed: remove from warnings"></td><td><input value="${thEsc(t.name)}" data-i="${i}" data-k="name" maxlength="10"></td><td><input value="${toMGRS(t.lat,t.lon)}" data-i="${i}" data-k="pos"></td>
@@ -291,19 +292,19 @@ function thRender(){
     const t=THREATS[+inp.dataset.i],k=inp.dataset.k;
     if(k=='cleared')t.cleared=inp.checked;
     else if(k=='name')t.name=inp.value.toUpperCase().slice(0,10);
-    else if(k=='r'){const v=parseFloat(inp.value);if(v>0)t.r=v}
+    else if(k=='r'){const v=parseFloat(inp.value);if(v>=0)t.r=v}
     else{const p=parsePos(inp.value);if(p){t.lat=p.lat;t.lon=p.lon}else{$('th_st').className='warn';$('th_st').textContent='Cannot read that position.'}}
     thSave();thDraw();thRender();draw()});
   $('th_tbl').querySelectorAll('.del').forEach(b=>b.onclick=()=>{THREATS.splice(+b.dataset.i,1);thSave();thDraw();thRender();draw()});
-  $('th_cnit').innerHTML=THREATS.some(t=>!t.cleared)?THREATS.filter(t=>!t.cleared).map(t=>`<div style="margin:3px 0"><b>${thEsc(t.name)}</b>: R1 <code>${thEsc(t.name)}</code> · L3 <code>${toMGRS(t.lat,t.lon).replace(/ /g,'')}</code>
+  $('th_cnit').innerHTML=THREATS.some(t=>!t.cleared&&t.r>0)?THREATS.filter(t=>!t.cleared&&t.r>0).map(t=>`<div style="margin:3px 0"><b>${thEsc(t.name)}</b>: R1 <code>${thEsc(t.name)}</code> · L3 <code>${toMGRS(t.lat,t.lon).replace(/ /g,'')}</code>
     (or <code>${fmtDM(t.lat,t.lon)}</code>) · L4 <code>${t.r}</code></div>`).join(''):'No active threats.'}
 // legs that enter a ring: closest approach and how far inside
 function thCheck(){
   const el=$('thw');if(!el)return;
   if(!THREATS.length||wps.length<2){el.innerHTML='';return}
-  if(THREATS.every(t=>t.cleared)){el.innerHTML='<div class="ok">All threats cleared.</div>';return}
+  if(THREATS.every(t=>t.cleared||!(t.r>0))){el.innerHTML='<div class="ok">No active threat rings.</div>';return}
   const hits=[];
-  THREATS.filter(t=>!t.cleared).forEach(t=>{
+  THREATS.filter(t=>!t.cleared&&t.r>0).forEach(t=>{
     const k=60*Math.cos(t.lat*Math.PI/180),P=w=>({x:(w.lon-t.lon)*k,y:(w.lat-t.lat)*60});
     for(let i=1;i<wps.length;i++){
       const A=P(wps[i-1]),B=P(wps[i]),dx=B.x-A.x,dy=B.y-A.y,a=dx*dx+dy*dy;
@@ -319,7 +320,7 @@ function thCheck(){
 $('th_add').onclick=()=>{
   const name=($('th_n').value.trim()||'THR'+(THREATS.length+1)).toUpperCase().slice(0,10),pos=parsePos($('th_p').value),r=parseFloat($('th_r').value);
   if(!pos){$('th_st').className='warn';$('th_st').textContent="Cannot read the position. Try 37S CU 07005 10356, N34°25.0' E036°54.0' or 34.4167, 36.9";return}
-  if(!(r>0)){$('th_st').className='warn';$('th_st').textContent='Enter a ring radius in NM.';return}
+  if(!(r>=0)){$('th_st').className='warn';$('th_st').textContent='Enter a ring radius in NM (0 = marker only, no ring).';return}
   THREATS.push({name,lat:pos.lat,lon:pos.lon,r});thSave();$('th_n').value='';$('th_p').value='';$('th_st').textContent='';
   thDraw();thRender();draw();map.panTo([pos.lat,pos.lon])};
 $('th_pick').onclick=()=>{pickMode=true;map.getContainer().style.cursor='crosshair';$('th_st').className='small';$('th_st').textContent='Click the map to set the threat position…'};

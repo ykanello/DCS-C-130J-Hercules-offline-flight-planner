@@ -236,7 +236,7 @@ class H(BaseHTTPRequestHandler):
         d = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if self.path == '/api/threats':
             ok = [dict(name=str(t['name'])[:10], lat=float(t['lat']), lon=float(t['lon']), r=float(t['r']), cleared=bool(t.get('cleared')))
-                  for t in d.get('threats', []) if float(t['r']) > 0]
+                  for t in d.get('threats', []) if float(t['r']) >= 0]
             json.dump(ok, open(THREATS_FILE, 'w', encoding='utf-8'), indent=1)
             return self._j(dict(ok=True, count=len(ok)))
         if self.path == '/api/config':
