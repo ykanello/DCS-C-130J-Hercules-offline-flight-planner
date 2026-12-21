@@ -102,4 +102,4 @@ Other fields (runway, SID/STAR, transition data) are preserved untouched. This f
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Dual-licensed: you may use this project under either the [MIT license](LICENSE) or the [BSD 3-Clause license](LICENSE-BSD), at your option.
