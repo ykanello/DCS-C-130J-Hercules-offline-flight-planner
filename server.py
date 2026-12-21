@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get('PORT', '8130'))
 CFG_FILE = os.path.join(HERE, 'config.json')
 THREATS_FILE = os.path.join(HERE, 'threats.json')
+HOLDS_FILE = os.path.join(HERE, 'holds.json')
 DB = None            # path of user_data.db
 TERRAINS = None      # path of <DCS>\Mods\terrains
 _cache = {}
@@ -218,6 +219,9 @@ class H(BaseHTTPRequestHandler):
             rs = [dict(name=n, origin=o, dest=d, alt=a, rwy_dep=rd, rwy_arr=ra, wps=parse(pt)) for n, pt, o, d, a, rd, ra in rows]
             for r in rs: r['map'] = detect_map(r['wps']) if r['wps'] else None
             return self._j(dict(dcs_running=dcs_running(), routes=rs))
+        if p == '/api/holds':
+            try: return self._j(dict(holds=json.load(open(HOLDS_FILE, encoding='utf-8'))))
+            except (OSError, ValueError): return self._j(dict(holds={}))
         if p == '/api/threats':
             try: return self._j(dict(threats=json.load(open(THREATS_FILE, encoding='utf-8'))))
             except (OSError, ValueError): return self._j(dict(threats=[]))
@@ -234,6 +238,12 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         d = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path == '/api/holds':
+            ok = {str(n): dict(fix=str(v['fix']), course=float(v['course']) % 360, turn='R' if v.get('turn') == 'R' else 'L',
+                               leg=float(v['leg']), width=float(v['width']))
+                  for n, v in d.get('holds', {}).items() if float(v['leg']) > 0 and float(v['width']) > 0}
+            json.dump(ok, open(HOLDS_FILE, 'w', encoding='utf-8'), indent=1)
+            return self._j(dict(ok=True, count=len(ok)))
         if self.path == '/api/threats':
             ok = [dict(name=str(t['name'])[:10], lat=float(t['lat']), lon=float(t['lon']), r=float(t['r']), cleared=bool(t.get('cleared')))
                   for t in d.get('threats', []) if float(t['r']) >= 0]

@@ -11,7 +11,7 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 .grip{cursor:grab;color:#9aa;font-size:17px;padding:0 3px;user-select:none}.grip:hover{color:#fff}.hd{width:18px}.gnd{white-space:nowrap;font-size:13px;color:#9ab}
 .dl{padding-left:18px;border-left:1px solid #444}button.del{color:#f77;border-color:#6a3a3a}button.del:hover{background:#4a2326}
 #tbl tr.drop-before td{border-top:2px solid #3ea0ff}#tbl tr.drop-after td{border-bottom:2px solid #3ea0ff}
-.thtip{background:transparent!important;border:0!important;box-shadow:none!important;color:#ff7b7b;font-weight:700;font-size:12px}.leaflet-tooltip.thtip::before{display:none}.thdone{color:#8b96a3!important;font-weight:400!important}
+.thtip{background:transparent!important;border:0!important;box-shadow:none!important;color:#ff7b7b;font-weight:700;font-size:12px}.leaflet-tooltip.thtip::before{display:none}.holdtip{color:#4fd8e6!important}.thdone{color:#8b96a3!important;font-weight:400!important}
 </style></head><body>
 <div id="side">
 <h3 style="margin:0 0 6px">C-130J Route Editor</h3>
@@ -42,6 +42,12 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 <p style="margin:6px 0"><button id="t_go" class="p">Check terrain</button> <button id="t_fix">Raise to safe altitude</button> <span id="t_st" class="small"></span></p>
 <canvas id="t_cv" width="520" height="150" style="width:100%;background:#14181d;border:1px solid #333"></canvas>
 <div id="t_res" style="margin:4px 0"></div>
+<hr style="border-color:#333"><b>Hold pattern</b> <span class="small">(drawn on the map; type the same values on the CNI RTE HOLD page)</span>
+<table style="margin-top:4px"><tr><td>Fix</td><td><select id="h_fix" style="width:100%"></select></td><td>Inbound course °</td><td><input id="h_crs" value="270"></td></tr>
+<tr><td>Turns</td><td><select id="h_turn" style="width:100%"><option value="L">Left</option><option value="R">Right</option></select></td><td>Leg (NM)</td><td><input id="h_leg" value="6"></td></tr>
+<tr><td></td><td></td><td>Width (NM)</td><td><input id="h_w" value="4"></td></tr></table>
+<p style="margin:6px 0"><button id="h_set" class="p">Show hold</button> <button id="h_rm">Remove</button> <span id="h_st" class="small"></span></p>
+<div id="h_info" class="small" style="margin:2px 0 6px"></div>
 <hr style="border-color:#333"><b>Threats and no-go rings</b> <span class="small">(drawn on the map and checked against every leg)</span>
 <div style="display:grid;grid-template-columns:90px 1fr 70px;gap:4px;margin:4px 0">
 <input id="th_n" placeholder="Name" maxlength="10"><input id="th_p" placeholder="MGRS or lat/lon, e.g. 37S CU 07005 10356"><input id="th_r" placeholder="NM" value="20"></div>
@@ -81,7 +87,7 @@ $('dup').onclick=async()=>{if(!cur)return;const nn=prompt('Name for the new rout
   if(j.ok){msg('Created. Backup: '+j.backup,'ok');load(nn.replace(/[^A-Za-z0-9_-]/g,'').slice(0,10))}else msg(j.error,'warn')};
 function pick(){if(cur.map){if(curMap!=cur.map)selectMap(cur.map);msg('')}
   else{msg('Map for '+cur.origin+' → '+cur.dest+' not found. It is not installed, or its airports are not in any installed map.','warn');selectMap('')}
-  wps=JSON.parse(JSON.stringify(cur.wps));
+  wps=JSON.parse(JSON.stringify(cur.wps));holdFields();
   $('info').textContent=`${cur.origin} → ${cur.dest}   rwy ${cur.rwy_dep}/${cur.rwy_arr}`;draw();map.fitBounds(wps.map(w=>[w.lat,w.lon]),{padding:[40,40]})}
 $('reload').onclick=()=>{if(cur){pick();msg('')}};
 function nm(a,b){const R=3440.065,t=x=>x*Math.PI/180,dl=t(b.lat-a.lat),dn=t(b.lon-a.lon);
@@ -123,7 +129,7 @@ function draw(){
     const m=L.marker([w.lat,w.lon],{draggable:!ap,title:w.name}).addTo(layer).bindTooltip(`${i+1} ${w.name}`,{permanent:true,direction:'right'});
     m.on('dragend',e=>{const p=e.target.getLatLng();w.lat=p.lat;w.lon=p.lng;draw()});
   });
-  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);terrainView();needGround();thCheck();
+  L.polyline(wps.map(w=>[w.lat,w.lon]),{color:'#3ea0ff'}).addTo(layer);$('dist').textContent=`Total ${d.toFixed(1)} nm`;fuel(d);terrainView();needGround();holdOptions();holdDraw();thCheck();
 }
 function addWp(name,lat,lon){const n=wps.length-1,prev=wps[n-1]||wps[0];
   wps.splice(n,0,{name:(name||'WPT'+n).slice(0,6).toUpperCase(),type:0,lat,lon,alt:prev.type==0?prev.alt:5000,spd:prev.spd||265});draw()}
@@ -319,8 +325,8 @@ function thCheck(){
         if(disc>0){const s=Math.sqrt(disc);t1=Math.max(0,(-b-s)/(2*a));t2=Math.min(1,(-b+s)/(2*a))}}
       hits.push({t,from:wps[i-1],to:wps[i],dmin,inside:Math.max(0,t2-t1)*Math.sqrt(a)});
       L.polyline([[wps[i-1].lat,wps[i-1].lon],[wps[i].lat,wps[i].lon]],{color:'#ff3b3b',weight:6,opacity:.75,dashArray:'3 9',interactive:false}).addTo(layer)}});
-  el.innerHTML=hits.length?hits.map(h=>`<div class="warn">⚠ ${thEsc(h.from.name)} → ${thEsc(h.to.name)} enters <b>${thEsc(h.t.name)}</b> (${h.t.r} nm ring): ${h.inside.toFixed(1)} nm inside, closest ${h.dmin.toFixed(1)} nm from the centre</div>`).join('')
-    :'<div class="ok">No leg enters a threat ring.</div>'}
+  el.innerHTML=(hits.length?hits.map(h=>`<div class="warn">⚠ ${thEsc(h.from.name)} → ${thEsc(h.to.name)} enters <b>${thEsc(h.t.name)}</b> (${h.t.r} nm ring): ${h.inside.toFixed(1)} nm inside, closest ${h.dmin.toFixed(1)} nm from the centre</div>`).join('')
+    :'<div class="ok">No leg enters a threat ring.</div>')+holdThreatLine()}
 $('th_add').onclick=()=>{
   const name=($('th_n').value.trim()||'THR'+(THREATS.length+1)).toUpperCase().slice(0,10),pos=parsePos($('th_p').value),r=parseFloat($('th_r').value);
   if(!pos){$('th_st').className='warn';$('th_st').textContent="Cannot read the position. Try 37S CU 07005 10356, N34°25.0' E036°54.0' or 34.4167, 36.9";return}
@@ -332,6 +338,68 @@ thDraw();thRender();
 (async()=>{try{const r=await (await fetch('/api/threats')).json();
   if(r.threats&&r.threats.length){THREATS=r.threats;localStorage.setItem('tp_threats',JSON.stringify(THREATS))}else if(THREATS.length)thSave()}catch(e){}
   thDraw();thRender();draw()})();
+/* ---------- hold pattern (racetrack) ---------- */
+let HOLDS={};
+async function holdsLoad(){
+  try{HOLDS=(await (await fetch('/api/holds')).json()).holds||{}}
+  catch(e){try{HOLDS=JSON.parse(localStorage.getItem('tp_holds')||'{}')}catch(e2){HOLDS={}}}
+  holdFields();draw()}
+function holdsSave(){localStorage.setItem('tp_holds',JSON.stringify(HOLDS));
+  fetch('/api/holds',{method:'POST',body:JSON.stringify({holds:HOLDS})}).catch(()=>{})}
+// racetrack from the fix: inbound leg ends at the fix, 180 degree turns of radius width/2, apex = outermost point of each turn
+function holdGeom(h,F){
+  const k=60*Math.cos(F.lat*Math.PI/180),C=h.course*Math.PI/180,r=h.width/2;
+  const dir={x:Math.sin(C),y:Math.cos(C)},side=h.turn=='L'?{x:-Math.cos(C),y:Math.sin(C)}:{x:Math.cos(C),y:-Math.sin(C)};
+  const add=(p,v,m)=>({x:p.x+v.x*m,y:p.y+v.y*m}),O={x:0,y:0},S=add(O,dir,-h.leg);
+  const c1=add(O,side,r),c2=add(S,side,r),apex1=add(c1,dir,r),apex2=add(c2,dir,-r),F2=add(O,side,h.width),S2=add(S,side,h.width);
+  const arc=(c,a,b)=>{const o=[];for(let i=0;i<=24;i++){const t=Math.PI*i/24;o.push({x:c.x+a.x*Math.cos(t)+b.x*Math.sin(t),y:c.y+a.y*Math.cos(t)+b.y*Math.sin(t)})}return o};
+  const a1=arc(c1,{x:-side.x*r,y:-side.y*r},{x:dir.x*r,y:dir.y*r}),a2=arc(c2,{x:side.x*r,y:side.y*r},{x:-dir.x*r,y:-dir.y*r});
+  const ll=p=>({lat:F.lat+p.y/60,lon:F.lon+p.x/k});
+  return {path:[S,...a1,...a2,S].map(ll),fix:ll(O),start:ll(S),apex1:ll(apex1),apex2:ll(apex2),
+          inMid:ll({x:S.x/2,y:S.y/2}),outMid:ll({x:(F2.x+S2.x)/2,y:(F2.y+S2.y)/2})}}
+function holdNow(){
+  const h=cur&&HOLDS[cur.name];if(!h)return null;
+  const F=wps.find(w=>w.name==h.fix&&w.type==0);if(!F)return {h,missing:true};
+  return {h,g:holdGeom(h,F)}}
+function holdDraw(){
+  const n=holdNow(),info=$('h_info');
+  if(!n){info.textContent='';return}
+  if(n.missing){info.innerHTML=`<span class="warn">Fix ${thEsc(n.h.fix)} is not in this route any more.</span>`;return}
+  const {h,g}=n,col='#1fb5c4';
+  L.polyline(g.path,{color:col,weight:4,opacity:.95,interactive:false}).addTo(layer)
+    .bindTooltip(`HOLD ${thEsc(h.fix)}: inbound ${h.course}°, ${h.turn=='L'?'left':'right'} turns, ${h.leg} NM legs`,{permanent:true,direction:'center',className:'thtip holdtip'});
+  const arrow=(p,hdg)=>L.marker([p.lat,p.lon],{interactive:false,icon:L.divIcon({className:'',iconSize:[18,18],
+    html:`<div style="color:${col};font-size:18px;line-height:18px;width:18px;text-align:center;transform:rotate(${hdg-90}deg)">➤</div>`})}).addTo(layer);
+  arrow(g.inMid,h.course);arrow(g.outMid,(h.course+180)%360);
+  const f=p=>`${fmtDM(p.lat,p.lon)} (${toMGRS(p.lat,p.lon)})`;
+  info.innerHTML=`<div>Fix <b>${thEsc(h.fix)}</b> ${f(g.fix)}</div><div>Apex 1: ${f(g.apex1)}</div><div>Apex 2: ${f(g.apex2)}</div>
+    <div>CNI RTE HOLD: inbound course ${h.course}°, ${h.turn=='L'?'left':'right'} turns, leg ${h.leg} NM</div>`}
+// keep the fix list in step with the route (without touching what you are typing)
+let holdSig='';
+function holdOptions(){
+  const sel=$('h_fix'),names=wps.filter(w=>w.type==0).map(w=>w.name),sig=names.join('|')+'#'+(cur?cur.name:'');
+  if(sig!=holdSig){const keep=sel.value;sel.innerHTML=names.map(n=>`<option>${thEsc(n)}</option>`).join('');
+    sel.value=names.includes(keep)?keep:(names[0]||'');holdSig=sig}}
+function holdFields(){                       // fill the boxes from the saved hold of the loaded route
+  holdSig='';holdOptions();const h=cur&&HOLDS[cur.name];
+  if(h){$('h_fix').value=h.fix;$('h_crs').value=h.course;$('h_turn').value=h.turn;$('h_leg').value=h.leg;$('h_w').value=h.width}}
+$('h_set').onclick=()=>{
+  if(!cur)return $('h_st').textContent='Load a route first.';
+  const h={fix:$('h_fix').value,course:parseFloat($('h_crs').value),turn:$('h_turn').value,leg:parseFloat($('h_leg').value),width:parseFloat($('h_w').value)};
+  if(!h.fix||!(h.course>=0&&h.course<=360)||!(h.leg>0)||!(h.width>0)){$('h_st').className='warn';$('h_st').textContent='Check the fix, course (0-360), leg and width.';return}
+  h.course=h.course%360;HOLDS[cur.name]=h;holdsSave();$('h_st').className='small';$('h_st').textContent='';draw();
+  const g=holdGeom(h,wps.find(w=>w.name==h.fix&&w.type==0));map.fitBounds(g.path.map(p=>[p.lat,p.lon]),{padding:[80,80],maxZoom:10})};
+$('h_rm').onclick=()=>{if(cur&&HOLDS[cur.name]){delete HOLDS[cur.name];holdsSave();draw()}};
+// how close does the racetrack come to the active threat rings?
+function holdThreatLine(){
+  const n=holdNow();if(!n||!n.g)return '';
+  let w=null;THREATS.filter(t=>!t.cleared&&t.r>0).forEach(t=>{
+    const k=60*Math.cos(t.lat*Math.PI/180),d=Math.min(...n.g.path.map(p=>Math.hypot((p.lon-t.lon)*k,(p.lat-t.lat)*60))),m=d-t.r;
+    if(!w||m<w.m)w={t,m,d}});
+  if(!w)return '';
+  return w.m<0?`<div class="warn">⚠ Hold at <b>${thEsc(n.h.fix)}</b> enters <b>${thEsc(w.t.name)}</b> (${w.t.r} nm ring): ${w.d.toFixed(1)} nm from its centre</div>`
+    :`<div class="ok">Hold at ${thEsc(n.h.fix)} clears every threat ring (closest: ${thEsc(w.t.name)}, ${w.m.toFixed(1)} nm outside the ring)</div>`}
+holdsLoad();
 let NAV=[];let curMap='';
 async function loadMaps(){const r=await (await fetch('/api/maps')).json();
   if(!r.maps.length){msg('No DCS maps found. Check the DCS folder in Settings.','warn');$('mapf').innerHTML='<option value="">No maps</option>';return}
