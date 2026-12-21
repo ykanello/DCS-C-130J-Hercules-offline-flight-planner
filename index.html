@@ -11,7 +11,7 @@ td input{width:100%;box-sizing:border-box}button{cursor:pointer}button.p{backgro
 .grip{cursor:grab;color:#9aa;font-size:17px;padding:0 3px;user-select:none}.grip:hover{color:#fff}.hd{width:18px}.gnd{white-space:nowrap;font-size:13px;color:#9ab}
 .dl{padding-left:18px;border-left:1px solid #444}button.del{color:#f77;border-color:#6a3a3a}button.del:hover{background:#4a2326}
 #tbl tr.drop-before td{border-top:2px solid #3ea0ff}#tbl tr.drop-after td{border-bottom:2px solid #3ea0ff}
-.thtip{background:transparent!important;border:0!important;box-shadow:none!important;color:#ff7b7b;font-weight:700;font-size:12px}.leaflet-tooltip.thtip::before{display:none}
+.thtip{background:transparent!important;border:0!important;box-shadow:none!important;color:#ff7b7b;font-weight:700;font-size:12px}.leaflet-tooltip.thtip::before{display:none}.thdone{color:#8b96a3!important;font-weight:400!important}
 </style></head><body>
 <div id="side">
 <h3 style="margin:0 0 6px">C-130J Route Editor</h3>
@@ -274,33 +274,36 @@ function parsePos(str){
 /* ---------- threats / no-go rings ---------- */
 let THREATS=[];try{THREATS=JSON.parse(localStorage.getItem('tp_threats')||'[]')}catch(e){}
 let thLayer=L.layerGroup().addTo(map),pickMode=false;
-const thSave=()=>localStorage.setItem('tp_threats',JSON.stringify(THREATS));
+const thSave=()=>{localStorage.setItem('tp_threats',JSON.stringify(THREATS));fetch('/api/threats',{method:'POST',body:JSON.stringify({threats:THREATS})}).catch(()=>{})};
 const thEsc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function thDraw(){thLayer.clearLayers();
   THREATS.forEach(t=>{
-    L.circle([t.lat,t.lon],{radius:t.r*1852,color:'#ff3b3b',weight:2,fillColor:'#ff3b3b',fillOpacity:.14,interactive:false}).addTo(thLayer)
-      .bindTooltip(thEsc(t.name)+' '+t.r+' nm',{permanent:true,direction:'center',className:'thtip'});
-    L.circleMarker([t.lat,t.lon],{radius:3,color:'#ff3b3b',fillOpacity:1,interactive:false}).addTo(thLayer)})}
+    const c=t.cleared?'#7a8591':'#ff3b3b';
+    L.circle([t.lat,t.lon],{radius:t.r*1852,color:c,weight:t.cleared?1:2,dashArray:t.cleared?'4 6':null,fillColor:c,fillOpacity:t.cleared?.04:.14,interactive:false}).addTo(thLayer)
+      .bindTooltip(thEsc(t.name)+(t.cleared?' cleared':' '+t.r+' nm'),{permanent:true,direction:'center',className:t.cleared?'thtip thdone':'thtip'});
+    L.circleMarker([t.lat,t.lon],{radius:3,color:c,fillOpacity:1,interactive:false}).addTo(thLayer)})}
 function thRender(){
-  $('th_tbl').innerHTML=THREATS.length?'<tr><th>Name</th><th>Position (MGRS)</th><th>Radius nm</th><th></th></tr>'+THREATS.map((t,i)=>
-    `<tr><td><input value="${thEsc(t.name)}" data-i="${i}" data-k="name" maxlength="10"></td><td><input value="${toMGRS(t.lat,t.lon)}" data-i="${i}" data-k="pos"></td>
+  $('th_tbl').innerHTML=THREATS.length?'<tr><th title="Tick when the threat has been destroyed">Cleared</th><th>Name</th><th>Position (MGRS)</th><th>Radius nm</th><th></th></tr>'+THREATS.map((t,i)=>
+    `<tr${t.cleared?' style="opacity:.5"':''}><td><input type="checkbox" data-i="${i}" data-k="cleared" ${t.cleared?'checked':''} style="width:auto" title="Destroyed: remove from warnings"></td><td><input value="${thEsc(t.name)}" data-i="${i}" data-k="name" maxlength="10"></td><td><input value="${toMGRS(t.lat,t.lon)}" data-i="${i}" data-k="pos"></td>
      <td><input value="${t.r}" data-i="${i}" data-k="r" style="width:55px"></td><td><button class="del" data-i="${i}" title="Delete this threat">✕</button></td></tr>`).join('')
     :'<tr><td class="small">No threats yet.</td></tr>';
   $('th_tbl').querySelectorAll('input').forEach(inp=>inp.onchange=()=>{
     const t=THREATS[+inp.dataset.i],k=inp.dataset.k;
-    if(k=='name')t.name=inp.value.toUpperCase().slice(0,10);
+    if(k=='cleared')t.cleared=inp.checked;
+    else if(k=='name')t.name=inp.value.toUpperCase().slice(0,10);
     else if(k=='r'){const v=parseFloat(inp.value);if(v>0)t.r=v}
     else{const p=parsePos(inp.value);if(p){t.lat=p.lat;t.lon=p.lon}else{$('th_st').className='warn';$('th_st').textContent='Cannot read that position.'}}
     thSave();thDraw();thRender();draw()});
   $('th_tbl').querySelectorAll('.del').forEach(b=>b.onclick=()=>{THREATS.splice(+b.dataset.i,1);thSave();thDraw();thRender();draw()});
-  $('th_cnit').innerHTML=THREATS.length?THREATS.map(t=>`<div style="margin:3px 0"><b>${thEsc(t.name)}</b>: R1 <code>${thEsc(t.name)}</code> · L3 <code>${toMGRS(t.lat,t.lon).replace(/ /g,'')}</code>
-    (or <code>${fmtDM(t.lat,t.lon)}</code>) · L4 <code>${t.r}</code></div>`).join(''):'Add a threat first.'}
+  $('th_cnit').innerHTML=THREATS.some(t=>!t.cleared)?THREATS.filter(t=>!t.cleared).map(t=>`<div style="margin:3px 0"><b>${thEsc(t.name)}</b>: R1 <code>${thEsc(t.name)}</code> · L3 <code>${toMGRS(t.lat,t.lon).replace(/ /g,'')}</code>
+    (or <code>${fmtDM(t.lat,t.lon)}</code>) · L4 <code>${t.r}</code></div>`).join(''):'No active threats.'}
 // legs that enter a ring: closest approach and how far inside
 function thCheck(){
   const el=$('thw');if(!el)return;
   if(!THREATS.length||wps.length<2){el.innerHTML='';return}
+  if(THREATS.every(t=>t.cleared)){el.innerHTML='<div class="ok">All threats cleared.</div>';return}
   const hits=[];
-  THREATS.forEach(t=>{
+  THREATS.filter(t=>!t.cleared).forEach(t=>{
     const k=60*Math.cos(t.lat*Math.PI/180),P=w=>({x:(w.lon-t.lon)*k,y:(w.lat-t.lat)*60});
     for(let i=1;i<wps.length;i++){
       const A=P(wps[i-1]),B=P(wps[i]),dx=B.x-A.x,dy=B.y-A.y,a=dx*dx+dy*dy;
@@ -321,6 +324,9 @@ $('th_add').onclick=()=>{
   thDraw();thRender();draw();map.panTo([pos.lat,pos.lon])};
 $('th_pick').onclick=()=>{pickMode=true;map.getContainer().style.cursor='crosshair';$('th_st').className='small';$('th_st').textContent='Click the map to set the threat position…'};
 thDraw();thRender();
+(async()=>{try{const r=await (await fetch('/api/threats')).json();
+  if(r.threats&&r.threats.length){THREATS=r.threats;localStorage.setItem('tp_threats',JSON.stringify(THREATS))}else if(THREATS.length)thSave()}catch(e){}
+  thDraw();thRender();draw()})();
 let NAV=[];let curMap='';
 async function loadMaps(){const r=await (await fetch('/api/maps')).json();
   if(!r.maps.length){msg('No DCS maps found. Check the DCS folder in Settings.','warn');$('mapf').innerHTML='<option value="">No maps</option>';return}
